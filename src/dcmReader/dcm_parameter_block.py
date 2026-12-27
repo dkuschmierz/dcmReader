@@ -15,7 +15,7 @@ class DcmParameterBlock:
         variants (dict):    Variants for the block parameter, started by VAR in DCM
         function (str):     Name of the assigned function, started by FUNKTION in DCM
         unit (str):         Unit of the block parameters, started by EINHEIT_W in DCM
-        values (list):      List of values of the block parameter, started by WERT in DCM
+        values (list):      Rows of numbers (WERT) or strings (TEXT) in the block parameter
         x_dimension (int):  Dimension in x direction of the block parameter
         y_dimension (int):  Dimension in y direction of the block parameter
         comment (str):      Block comment
@@ -49,11 +49,15 @@ class DcmParameterBlock:
             value += f'  FUNKTION      "{self.function}"\n'
         if self.display_name:
             value += f"  DISPLAYNAME   {self.display_name}\n"
-        if self.unit:
+        if self.unit is not None:
             value += f'  EINHEIT_W     "{self.unit}"\n'
         if self.values:
             for entry in self.values:
-                value += f'  WERT          {" ".join([str(x) for x in entry])}\n'
+                if entry and isinstance(entry[0], str):
+                    texts = " ".join(f'"{text}"' for text in entry)
+                    value += f"  TEXT          {texts}\n"
+                else:
+                    value += f'  WERT          {" ".join([str(x) for x in entry])}\n'
 
         for var_name, var_value in self.variants.items():
             value += f"  VAR           {var_name}={var_value}\n"
