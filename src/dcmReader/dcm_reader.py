@@ -77,6 +77,12 @@ class DcmReader:
         Returns:
             Parsed block parameters as list
         """
+        if line.startswith("TEXT"):
+            quoted_value = r'"((?:[^"\\]|\\.)*)"'
+            if not re.fullmatch(rf"TEXT(?:\s+{quoted_value})+", line):
+                raise ValueError(f"Invalid TEXT values: {line}")
+            return re.findall(quoted_value, line)
+
         parameters = line.split(" ", 1)[1]
         parameters = " ".join(parameters.split()).split()
         return [self.convert_value(i) for i in parameters]
@@ -231,7 +237,7 @@ class DcmReader:
                             found_block_parameter.display_name = self.parse_string(line)
                         elif line.startswith("FUNKTION"):
                             found_block_parameter.function = self.parse_string(line)
-                        elif line.startswith("WERT"):
+                        elif line.startswith(("WERT", "TEXT")):
                             parameters = self.parse_block_parameters(line)
                             if (
                                 found_block_parameter.y_dimension != 1

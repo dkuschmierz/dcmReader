@@ -98,6 +98,43 @@ class TestParameters(unittest.TestCase):
         assert p1 < p2, 'Expecting lexicographic ordering based on names'
 
 class TestParameterBlock(unittest.TestCase):
+    def test_blockParameter_text_round_trip(self):
+        cases = [
+            ("32", "  TEXT" + '   "false"' * 32, [["false"] * 32]),
+            ("3", '  TEXT "two words" ""\n  TEXT\t"001"', [["two words", ""], ["001"]]),
+            ("1", r'  TEXT "say \"hello\""', [[r'say \"hello\"']]),
+            ("2 @ 2", '  TEXT "true" "false"\n  TEXT "false" "true"', [["true", "false"], ["false", "true"]]),
+        ]
+        with tempfile.TemporaryDirectory(prefix="dcm_reader_test_") as tmp_dir:
+            dcm_file = os.path.join(tmp_dir, "text.dcm")
+            for dimensions, rows, expected in cases:
+                with self.subTest(dimensions=dimensions):
+                    with open(dcm_file, "w", encoding="utf-8") as source:
+                        source.write(
+                            "KONSERVIERUNG_FORMAT 2.0\n"
+                            f"FESTWERTEBLOCK Var_Name {dimensions}\n"
+                            '  EINHEIT_W ""\n'
+                            f"{rows}\nEND\n"
+                        )
+
+                    dcm = DcmReader()
+                    written = DcmReader()
+                    with patch("dcmReader.dcm_reader.logger") as logger:
+                        dcm.read(dcm_file)
+                        self.assertEqual(expected, dcm.get_block_parameters()[0].values)
+                        dcm.write(dcm_file)
+                        written.read(dcm_file)
+
+                    logger.warning.assert_not_called()
+                    logger.error.assert_not_called()
+                    block = written.get_block_parameters()[0]
+                    self.assertEqual(expected, block.values)
+                    self.assertEqual("", block.unit)
+
+    def test_blockParameter_unterminated_text(self):
+        with self.assertRaises(ValueError):
+            DcmReader().parse_block_parameters('TEXT "true" "false')
+
     def test_blockParameter1D_continued_values(self):
         with tempfile.TemporaryDirectory(prefix="dcm_reader_test_") as tmp_dir:
             dcm_file = os.path.join(tmp_dir, "continued.dcm")
@@ -135,6 +172,8 @@ class TestParameterBlock(unittest.TestCase):
             ("matrix", "2 @ 2", "  WERT 1 2\n  WERT 3 4\n", []),
             ("matrix_width", "2 @ 2", "  WERT 1\n  WERT 2 3 4\n", ["X", "X"]),
             ("matrix_rows", "2 @ 2", "  WERT 1 2\n", ["Y"]),
+            ("short_text", "3", '  TEXT "true" "false"\n', ["X"]),
+            ("text_matrix", "2 @ 2", '  TEXT "true"\n', ["X", "Y"]),
         ]
         with tempfile.TemporaryDirectory(prefix="dcm_reader_test_") as tmp_dir:
             dcm_file = os.path.join(tmp_dir, "dimensions.dcm")
