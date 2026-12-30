@@ -1,71 +1,60 @@
-"""Definition of DCM parameter"""
-from dataclasses import dataclass
+"""Definition of a DCM scalar parameter."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from dcmReader.dcm_entry import DcmEntry, _MetadataField, _format_data
 
 
-@dataclass
-class DcmParameter:
-    """Definition of a parameter
+class DcmParameter(DcmEntry):
+    """A scalar WERT or TEXT payload."""
 
-    Attributes:
-        name (str):         Name of the parameter
-        description (str):  Description of the parameter, started by LANGNAME in DCM
-        display_name (str): Parameter name according asam-2mc, started by DISPLAYNAME in DCM
-        variants (dict):    Variants for the parameter, started by VAR in DCM
-        function (str):     Name of the assigned function, started by FUNKTION in DCM
-        unit (str):         Unit of the parameter, started by EINHEIT_W in DCM
-        value (float/int):  Value of the parameter, started by WERT in DCM
-        text (str):         Alternative text-value, started by TEXT in DCM
-        comment (str):      Block comment
-    """
+    _unit_fields = {"EINHEIT_W": "unit"}
 
-    def __init__(self, name):
-        self.name = name
-        self.value = None
-        self.description = None
-        self.display_name = None
-        self.variants = {}
-        self.function = None
-        self.unit = None
-        self.text = None
-        self.comment = None
+    unit: _MetadataField[str | None] = _MetadataField()
+    _alternate_text: _MetadataField[str | None] = _MetadataField()
 
-    def __str__(self):
-        value = f"FESTWERT {self.name}\n"
+    @property
+    def value(self) -> int | float | None:
+        """Return the numeric scalar, if present."""
+        if self.shape == ():
+            payload = self.values.item()
+            if not isinstance(payload, str):
+                return payload
+        return None
 
-        if self.comment:
-            for line in self.comment.splitlines(True):
-                value += f"* {line}"
-        if self.description:
-            value += f'  LANGNAME      "{self.description}"\n'
-        if self.function:
-            value += f'  FUNKTION      "{self.function}"\n'
-        if self.display_name:
-            value += f"  DISPLAYNAME   {self.display_name}\n"
-        if self.unit:
-            value += f'  EINHEIT_W     "{self.unit}"\n'
+    @value.setter
+    def value(self, value: int | float | None) -> None:
+        text = self.text
+        if value is not None:
+            self.values = np.asarray(value)
+            self._alternate_text = text
+        elif self.value is not None:
+            self.values = np.asarray(text) if text is not None else np.empty(0)
+            self._alternate_text = None
+
+    @property
+    def text(self) -> str | None:
+        """Return the text scalar, if present."""
+        if self.shape == ():
+            payload = self.values.item()
+            return payload if isinstance(payload, str) else self._alternate_text
+        return None
+
+    @text.setter
+    def text(self, text: str | None) -> None:
         if self.value is not None:
-            value += f"  WERT          {self.value}\n"
-        if self.text:
-            value += f'  TEXT          "{self.text}"\n'
+            self._alternate_text = text
+        else:
+            self.values = np.asarray(text) if text is not None else np.empty(0)
 
-        for var_name, var_value in self.variants.items():
-            if self.value is not None:
-                value += f"  VAR           {var_name}={var_value}\n"
-            else:
-                value += f'  VAR           {var_name}="{var_value}"\n'
-        value += "END"
-
-        return value
-
-    def __lt__(self, other):
-        if (
-            self.function is not None
-            and other.function is not None
-            and self.description is not None
-            and other.description is not None
-        ):
-            return (
-                self.function < other.function and self.description < other.description
-            )
-
-        return self.name < other.name
+    def __str__(self) -> str:
+        if self.values.ndim and self.values.size:
+            raise ValueError(f"Scalar parameter {self.name} requires a zero-dimensional payload")
+        data = []
+        if self.value is not None:
+            data.append(_format_data("WERT", self.values.reshape(1)))
+        if self.text is not None:
+            data.append(_format_data("TEXT", np.asarray([self.text])))
+        return self._format_block(f"FESTWERT {self.name}", data)

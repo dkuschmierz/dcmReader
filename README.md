@@ -53,6 +53,40 @@ This can also be used to sort a DCM file:
     dcm.read("tests/Sample.dcm")
     dcm.write("tests/Sample_sorted.dcm")
 
+## NumPy data model
+
+Each entry inherits from `DcmEntry` and exposes `.values` as a NumPy array,
+`.shape` as its shape, `.coords` as a tuple of coordinate arrays, and `.attrs`
+as a metadata dictionary. Named metadata such as `.description` and `.unit_x`
+remains available where applicable.
+
+```python
+from dcmReader.dcm_reader import DcmReader
+
+dcm = DcmReader()
+dcm.read("tests/Sample.dcm")
+table = dcm.get_characteristic_maps()[0]
+y, x = table.coords
+print(table.shape)          # (2, 6)
+print(x[0], y[0])           # coordinates of the first cell
+print(table.values[0, 0])   # WERT at that cell
+print(table.attrs["unit_x"])
+```
+
+`.values` uses **positional** indexing. For a curve, use `curve.coords[0]`
+for the X points and `curve.values[i]` for the value at position `i`. For a map,
+rows correspond to Y and columns to X. Duplicate coordinates are preserved.
+
+Scalar parameters have zero-dimensional arrays (`parameter.values.item()`);
+their `.value` and `.text` properties are still available. A one-dimensional
+parameter block has shape `(nx,)` even when its values span multiple lines.
+A matrix block has shape `(ny, nx)`. Distributions store their support points
+in `.coords[0]` and have empty `.values`; functions also have empty `.values`.
+
+The reader logs discrepancies with declared dimensions and retains the data it
+read. If matrix rows have unequal lengths, `.values` is a one-dimensional
+object array containing the individual row arrays.
+
 ## UnitTests
 The UnitTests can be run in the tests directory by running
     python Tests.py
