@@ -1,14 +1,24 @@
 """Semantic comparisons without coercing large integers to floating point."""
 
 from dataclasses import dataclass, field
+from numbers import Real
 
 import numpy as np
 
 
 def equal(a, b, rtol=0, atol=0):
-    if np.shape(a) != np.shape(b):
-        return False
-    if isinstance(a, np.ndarray):
+    # Preserve mixed types and large integers when comparing Python sequences.
+    if isinstance(a, (list, tuple)):
+        a = np.asarray(a, dtype=object)
+    if isinstance(b, (list, tuple)):
+        b = np.asarray(b, dtype=object)
+    if isinstance(a, np.ndarray) and a.ndim == 0:
+        a = a.item()
+    if isinstance(b, np.ndarray) and b.ndim == 0:
+        b = b.item()
+    if isinstance(a, np.ndarray) or isinstance(b, np.ndarray):
+        if not isinstance(a, np.ndarray) or not isinstance(b, np.ndarray) or a.shape != b.shape:
+            return False
         if a.dtype == b.dtype and a.dtype.kind != "O":
             if np.array_equal(a, b):
                 return True
@@ -21,7 +31,7 @@ def equal(a, b, rtol=0, atol=0):
         b = b.item()
     if a == b:
         return True
-    if isinstance(a, str) or isinstance(b, str) or not (rtol or atol):
+    if not (rtol or atol) or not isinstance(a, Real) or not isinstance(b, Real):
         return False
     return abs(a - b) <= atol + rtol * abs(b)
 

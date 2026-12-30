@@ -20,6 +20,16 @@ class Issue:
         return f"{self.source}:{self.line}: {self.message}"
 
 
+def _has_nonfinite(value):
+    if isinstance(value, np.ndarray):
+        if value.dtype.kind == "f":
+            return not np.isfinite(value).all()
+        return value.dtype.kind == "O" and any(_has_nonfinite(item) for item in value.flat)
+    if isinstance(value, (list, tuple)):
+        return any(_has_nonfinite(item) for item in value)
+    return isinstance(value, (float, np.floating)) and not np.isfinite(value)
+
+
 def validate(doc, raise_on_error=False):
     issues = [Issue(doc.source, *item) for item in doc.issues]
     for group in (doc, doc.functions):
@@ -38,7 +48,7 @@ def validate(doc, raise_on_error=False):
         for line in e.extra_lines:
             report(f"Unsupported field {line}")
         for arr in (*e.coords, e.values):
-            if arr.dtype.kind == "f" and not np.isfinite(arr).all():
+            if _has_nonfinite(arr):
                 report("Non-finite number")
         if any(a.ndim != 1 for a in e.coords):
             report("Coordinates must be one-dimensional", DcmDimensionError)
