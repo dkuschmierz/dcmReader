@@ -1,9 +1,5 @@
-"""Definition of a DCM fixed characteristic map."""
+"""Compatibility imports for the original module path."""
 
-from dcmReader.dcm_characteristic_map import DcmCharacteristicMap
+from .models.fixed_characteristic_map import DcmFixedCharacteristicMap
 
-
-class DcmFixedCharacteristicMap(DcmCharacteristicMap):
-    """A characteristic map written with the FESTKENNFELD keyword."""
-
-    _type_name = "FESTKENNFELD"
+__all__ = ["DcmFixedCharacteristicMap"]

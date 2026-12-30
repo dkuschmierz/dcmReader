@@ -1,9 +1,5 @@
-"""Definition of a DCM fixed characteristic line."""
+"""Compatibility imports for the original module path."""
 
-from dcmReader.dcm_characteristic_line import DcmCharacteristicLine
+from .models.fixed_characteristic_line import DcmFixedCharacteristicLine
 
-
-class DcmFixedCharacteristicLine(DcmCharacteristicLine):
-    """A characteristic line written with the FESTKENNLINIE keyword."""
-
-    _type_name = "FESTKENNLINIE"
+__all__ = ["DcmFixedCharacteristicLine"]

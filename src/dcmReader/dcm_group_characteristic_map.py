@@ -1,9 +1,5 @@
-"""Definition of a DCM group characteristic map."""
+"""Compatibility imports for the original module path."""
 
-from dcmReader.dcm_characteristic_map import DcmCharacteristicMap
+from .models.group_characteristic_map import DcmGroupCharacteristicMap
 
-
-class DcmGroupCharacteristicMap(DcmCharacteristicMap):
-    """A characteristic map written with the GRUPPENKENNFELD keyword."""
-
-    _type_name = "GRUPPENKENNFELD"
+__all__ = ["DcmGroupCharacteristicMap"]
