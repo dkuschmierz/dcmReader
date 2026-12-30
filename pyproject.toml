@@ -1,22 +1,51 @@
 [build-system]
-requires = [
-    "setuptools>=42",
-    "wheel"
-]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
-[tool.black]
-line-length = 120
-
-[tool.pylint.message_control]
-max-attributes=15
-max-line-length=120
-max-branches=15
-max-locals=26
-max-nested-blocks=6
-disable = [
-    "too-many-branches",
-    "too-many-statements",
-    "duplicate-code",
-    "invalid-name",
+[project]
+name = "dcmReader"
+version = "1.0.0"
+description = "Read, write and manipulate automotive DCM calibration files"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+authors = [{name="Dominic Kuschmierz", email="dominic@kuschmierz.org"}]
+dependencies = ["numpy>=1.23"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering :: Information Analysis",
 ]
+
+[project.optional-dependencies]
+pandas = ["pandas"]
+xarray = ["xarray"]
+interpolation = ["scipy"]
+plot = ["matplotlib", "xarray"]
+excel = ["pandas","openpyxl"]
+dev = ["pytest","pytest-cov","hypothesis","ruff","mypy","build","twine"]
+
+[project.urls]
+Homepage = "https://github.com/dkuschmierz/dcmReader"
+Issues = "https://github.com/dkuschmierz/dcmReader/issues"
+
+[project.scripts]
+dcmreader = "dcmReader.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E","F","I","B","UP"]
+
+[tool.mypy]
+ignore_missing_imports = true

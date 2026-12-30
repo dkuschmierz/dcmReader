@@ -1,26 +1,5 @@
-"""Definition of a DCM support-point distribution."""
+"""Compatibility imports for the original module path."""
 
-from __future__ import annotations
+from .models.distribution import DcmDistribution
 
-import numpy as np
-
-from dcmReader.dcm_entry import DcmEntry, _MetadataField, _format_data
-
-
-class DcmDistribution(DcmEntry):
-    """A standalone X axis with no WERT payload."""
-
-    _unit_fields = {"EINHEIT_X": "unit_x"}
-
-    unit_x: _MetadataField[str | None] = _MetadataField()
-
-    def __init__(self, name: str) -> None:
-        super().__init__(name)
-        self.coords = (np.empty(0),)
-        self.x_dimension: int | None = None
-
-    def __str__(self) -> str:
-        (x,) = self.coords
-        width = self.x_dimension if self.x_dimension is not None else x.size
-        data = [_format_data("ST/X", x)] if x.size else []
-        return self._format_block(f"STUETZSTELLENVERTEILUNG {self.name} {width}", data)
+__all__ = ["DcmDistribution"]

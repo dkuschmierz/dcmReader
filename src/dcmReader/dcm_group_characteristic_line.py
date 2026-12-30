@@ -1,9 +1,5 @@
-"""Definition of a DCM group characteristic line."""
+"""Compatibility imports for the original module path."""
 
-from dcmReader.dcm_characteristic_line import DcmCharacteristicLine
+from .models.group_characteristic_line import DcmGroupCharacteristicLine
 
-
-class DcmGroupCharacteristicLine(DcmCharacteristicLine):
-    """A characteristic line written with the GRUPPENKENNLINIE keyword."""
-
-    _type_name = "GRUPPENKENNLINIE"
+__all__ = ["DcmGroupCharacteristicLine"]
