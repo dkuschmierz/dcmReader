@@ -1,28 +1,29 @@
-"""Definition of DCM function"""
-from dataclasses import dataclass
+"""Definition of a DCM function."""
+
+from __future__ import annotations
+
+from dcmReader.dcm_entry import DcmEntry, _MetadataField
 
 
-@dataclass
-class DcmFunction:
-    """Definition of a function
+class DcmFunction(DcmEntry):
+    """A function declaration with metadata and no payload."""
 
-    Attributes:
-        name (str):         Name of the function
-        version (str):      Version number of the function
-        description (str):  Description of the function
-    """
+    version: _MetadataField[str | None] = _MetadataField()
 
-    name = None
-    description = None
-    version = None
-
-    def __init__(self, name, version, description):
-        self.name = name
+    def __init__(self, name: str, version: str | None, description: str | None) -> None:
+        super().__init__(name)
         self.version = version
         self.description = description
 
-    def __str__(self):
-        return f'FKT {self.name} "{self.version}"  "{self.description}"'
+    def __str__(self) -> str:
+        fields = [f"FKT {self.name}"]
+        if self.version is not None or self.description is not None:
+            fields.append(f'"{self.version or ""}"')
+        if self.description is not None:
+            fields.append(f' "{self.description}"')
+        return " ".join(fields)
 
-    def __lt__(self, other):
+    def __lt__(self, other: DcmEntry) -> bool:
+        if not isinstance(other, DcmEntry):
+            return NotImplemented
         return self.name < other.name

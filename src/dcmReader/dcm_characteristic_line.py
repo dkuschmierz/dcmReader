@@ -1,84 +1,34 @@
-"""
-Definition of DCM characteristic line
-"""
-from dataclasses import dataclass
+"""Definition of a DCM characteristic line."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from dcmReader.dcm_entry import DcmEntry, _MetadataField, _format_data
 
 
-@dataclass
-class DcmCharacteristicLine:
-    """Definition of a characteristic line
+class DcmCharacteristicLine(DcmEntry):
+    """A one-dimensional payload with an X axis."""
 
-    Attributes:
-        name (str):         Name of the characteristic line
-        description (str):  Description of the characteristic line, started by LANGNAME in DCM
-        display_name (str): Characteristic line name according asam-2mc, started by DISPLAYNAME in DCM
-        variants (dict):    Variants for the characteristic line, started by VAR in DCM
-        function (str):     Name of the assigned function, started by FUNKTION in DCM
-        unit_x (str):       Unit of the x axis values, started by EINHEIT_X in DCM
-        unit_values (str):  Unit of the values, started by EINHEIT_W in DCM
-        values (dict):      Dict of values of the parameter, KEYs are retrieved from ST/X,
-                            values are retrieved from WERT
-        x_dimension (int):  Dimension in x direction of the parameter block
-        x_mapping (str):    Mapping of the x axis to a distribution, if available as a comment in DCM
-        comment (str):      Block comment
-    """
+    _type_name = "KENNLINIE"
+    _unit_fields = {"EINHEIT_X": "unit_x", "EINHEIT_W": "unit_values"}
+    _mapping_fields = {"SSTX": "x_mapping"}
 
-    def __init__(self, name) -> None:
-        self.name = name
-        self.values = {}
-        self.description = None
-        self.display_name = None
-        self.variants = {}
-        self.function = None
-        self.unit_x = None
-        self.unit_values = None
-        self.x_dimension = 0
-        self.x_mapping = None
-        self.comment = None
-        self._type_name = "KENNLINIE"
+    unit_x: _MetadataField[str | None] = _MetadataField()
+    unit_values: _MetadataField[str | None] = _MetadataField()
+    x_mapping: _MetadataField[str | None] = _MetadataField()
 
-    def __str__(self):
-        value = f"{self._type_name} {self.name} {self.x_dimension}\n"
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.coords = (np.empty(0),)
+        self.x_dimension: int | None = None
 
-        if self.comment:
-            for line in self.comment.splitlines(True):
-                value += f"* {line}"
-        if self.description:
-            value += f'  LANGNAME      "{self.description}"\n'
-        if self.function:
-            value += f'  FUNKTION      "{self.function}"\n'
-        if self.display_name:
-            value += f"  DISPLAYNAME   {self.display_name}\n"
-        if self.unit_x:
-            value += f'  EINHEIT_X     "{self.unit_x}"\n'
-        if self.unit_values:
-            value += f'  EINHEIT_W     "{self.unit_values}"\n'
-        if self.x_mapping:
-            value += f'*SSTX   {self.x_mapping}\n'
-        if self.values:
-            x_entries = ""
-            value_entries = ""
-            for x_entry, value_entry in self.values.items():
-                x_entries += f"{str(x_entry)} "
-                value_entries += f"{str(value_entry)} "
-            value += f'  ST/X          {x_entries.strip()}\n'
-            value += f'  WERT          {value_entries.strip()}\n'
-        for var_name, var_value in self.variants.items():
-            value += f"  VAR           {var_name}={var_value}\n"
-
-        value += "END"
-
-        return value
-
-    def __lt__(self, other):
-        if (
-            self.function is not None
-            and other.function is not None
-            and self.description is not None
-            and other.description is not None
-        ):
-            return (
-                self.function < other.function and self.description < other.description
-            )
-
-        return self.name < other.name
+    def __str__(self) -> str:
+        (x,) = self.coords
+        width = self.x_dimension if self.x_dimension is not None else x.size
+        data = []
+        if x.size:
+            data.append(_format_data("ST/X", x))
+        if self.values.size:
+            data.append(_format_data("WERT", self.values))
+        return self._format_block(f"{self._type_name} {self.name} {width}", data)

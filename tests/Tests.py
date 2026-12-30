@@ -1,8 +1,11 @@
 import os
+from pathlib import Path
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+import numpy as np
 
 testdir = os.path.dirname(__file__)
 srcdir = "../src"
@@ -15,18 +18,28 @@ from dcmReader.dcm_reader import (
     DcmParameter,
     DcmParameterBlock,
 )
+from dcmReader.dcm_entry import DcmEntry
+
+
+def read_sample_round_trip():
+    original = DcmReader()
+    original.read(os.path.join(testdir, "Sample.dcm"))
+    written = DcmReader()
+    with tempfile.TemporaryDirectory(prefix="dcm_reader_test_") as tmp_dir:
+        filename = os.path.join(tmp_dir, "Sample_written")
+        original.write(filename)
+        written.read(filename + ".dcm")
+    return original, written
 
 
 class TestWriteFile(unittest.TestCase):
     def test_fileWriting(self):
-        dcm = DcmReader()
-        dcm.read("./Sample.dcm")
-        self.assertEqual(9, len(dcm.get_functions()))
-        dcm.write("./Sample_written")
+        _, written = read_sample_round_trip()
+        self.assertEqual(9, len(written.get_functions()))
 
     def test_write_retaining_original_order(self):
         dcm = DcmReader()
-        dcm.read("./Sample.dcm")
+        dcm.read(os.path.join(testdir, "Sample.dcm"))
         with tempfile.TemporaryDirectory(prefix="dcm_reader_test_") as tmp_dir:
             dcm_file = os.path.join(tmp_dir, "sample_written.dcm")
             dcm.write(dcm_file, sort_entries=False)
@@ -44,28 +57,24 @@ class TestWriteFile(unittest.TestCase):
 
 class TestFunctions(unittest.TestCase):
     def test_functionParsing(self):
-        dcm = DcmReader()
-        dcmWritten = DcmReader()
-        dcm.read("./Sample.dcm")
-        dcmWritten.read("./Sample_written.dcm")
+        dcm, dcmWritten = read_sample_round_trip()
         self.assertEqual(9, len(dcm.get_functions()))
         self.assertEqual(9, len(dcmWritten.get_functions()))
+        function = dcm.get_functions()[0]
+        self.assertIsInstance(function, DcmEntry)
+        self.assertEqual((0,), function.shape)
+        self.assertEqual((), function.coords)
+        self.assertEqual("1.0", function.attrs["version"])
 
 
 class TestParameters(unittest.TestCase):
     def test_foundParameter(self):
-        dcm = DcmReader()
-        dcmWritten = DcmReader()
-        dcm.read("./Sample.dcm")
-        dcmWritten.read("./Sample_written.dcm")
+        dcm, dcmWritten = read_sample_round_trip()
         self.assertEqual(2, len(dcm.get_parameters()))
         self.assertEqual(2, len(dcmWritten.get_parameters()))
 
     def test_valueParameter(self):
-        dcm = DcmReader()
-        dcmWritten = DcmReader()
-        dcm.read("./Sample.dcm")
-        dcmWritten.read("./Sample_written.dcm")
+        dcm, _ = read_sample_round_trip()
         valueParameter = dcm.get_parameters()[0]
 
         self.assertEqual("valueParameter", valueParameter.name)
@@ -73,15 +82,14 @@ class TestParameters(unittest.TestCase):
         self.assertEqual("ParameterFunction", valueParameter.function)
         self.assertEqual("°C", valueParameter.unit)
         self.assertEqual(25.0, valueParameter.value)
+        self.assertEqual((), valueParameter.shape)
+        self.assertEqual(25.0, valueParameter.values.item())
         self.assertEqual(27.5, valueParameter.variants["VariantA"])
         self.assertEqual(None, valueParameter.text)
         self.assertEqual("Sample comment\nSecond comment line\n", valueParameter.comment)
 
     def test_textParameter(self):
-        dcm = DcmReader()
-        dcmWritten = DcmReader()
-        dcm.read("./Sample.dcm")
-        dcmWritten.read("./Sample_written.dcm")
+        dcm, _ = read_sample_round_trip()
         valueParameter = dcm.get_parameters()[1]
 
         self.assertEqual("textParameter", valueParameter.name)
@@ -91,6 +99,8 @@ class TestParameters(unittest.TestCase):
         self.assertEqual(None, valueParameter.value)
         self.assertEqual("ParameterB", valueParameter.variants["VariantA"])
         self.assertEqual("ParameterA", valueParameter.text)
+        self.assertEqual((), valueParameter.shape)
+        self.assertEqual("ParameterA", valueParameter.values.item())
 
     def test_ordering_parameter_with_only_name(self):
         p1 = DcmParameter("p1")
@@ -100,9 +110,9 @@ class TestParameters(unittest.TestCase):
 class TestParameterBlock(unittest.TestCase):
     def test_blockParameter_text_round_trip(self):
         cases = [
-            ("32", "  TEXT" + '   "false"' * 32, [["false"] * 32]),
-            ("3", '  TEXT "two words" ""\n  TEXT\t"001"', [["two words", ""], ["001"]]),
-            ("1", r'  TEXT "say \"hello\""', [[r'say \"hello\"']]),
+            ("32", "  TEXT" + '   "false"' * 32, ["false"] * 32),
+            ("3", '  TEXT "two words" ""\n  TEXT\t"001"', ["two words", "", "001"]),
+            ("1", r'  TEXT "say \"hello\""', [r'say \"hello\"']),
             ("2 @ 2", '  TEXT "true" "false"\n  TEXT "false" "true"', [["true", "false"], ["false", "true"]]),
         ]
         with tempfile.TemporaryDirectory(prefix="dcm_reader_test_") as tmp_dir:
@@ -121,14 +131,14 @@ class TestParameterBlock(unittest.TestCase):
                     written = DcmReader()
                     with patch("dcmReader.dcm_reader.logger") as logger:
                         dcm.read(dcm_file)
-                        self.assertEqual(expected, dcm.get_block_parameters()[0].values)
+                        np.testing.assert_array_equal(dcm.get_block_parameters()[0].values, expected)
                         dcm.write(dcm_file)
                         written.read(dcm_file)
 
                     logger.warning.assert_not_called()
                     logger.error.assert_not_called()
                     block = written.get_block_parameters()[0]
-                    self.assertEqual(expected, block.values)
+                    np.testing.assert_array_equal(block.values, expected)
                     self.assertEqual("", block.unit)
 
     def test_blockParameter_unterminated_text(self):
@@ -159,8 +169,8 @@ class TestParameterBlock(unittest.TestCase):
             block = dcm.get_block_parameters()[0]
             self.assertEqual(5, block.x_dimension)
             self.assertEqual(1, block.y_dimension)
-            self.assertEqual([[1, 2], [3], [4, 5]], block.values)
-            self.assertEqual(block.values, written.get_block_parameters()[0].values)
+            np.testing.assert_array_equal(block.values, [1, 2, 3, 4, 5])
+            np.testing.assert_array_equal(block.values, written.get_block_parameters()[0].values)
 
     def test_blockParameter_dimensions(self):
         cases = [
@@ -197,10 +207,7 @@ class TestParameterBlock(unittest.TestCase):
                     self.assertEqual(1, len(dcm.get_block_parameters()))
 
     def test_blockParameter1D(self):
-        dcm = DcmReader()
-        dcmWritten = DcmReader()
-        dcm.read("./Sample.dcm")
-        dcmWritten.read("./Sample_written.dcm")
+        dcm, dcmWritten = read_sample_round_trip()
         blockParameter = dcm.get_block_parameters()[0]
         blockParameterWritten = dcmWritten.get_block_parameters()[0]
 
@@ -209,10 +216,7 @@ class TestParameterBlock(unittest.TestCase):
         self.assertEqual("BlockParameterFunction", blockParameter.function)
         self.assertEqual("BlockParameterDisplayname", blockParameter.display_name)
         self.assertEqual("°C", blockParameter.unit)
-        self.assertEqual(0.75, blockParameter.values[0][0])
-        self.assertEqual(-0.25, blockParameter.values[0][1])
-        self.assertEqual(0.5, blockParameter.values[0][2])
-        self.assertEqual(1.5, blockParameter.values[0][3])
+        np.testing.assert_array_equal(blockParameter.values, [0.75, -0.25, 0.5, 1.5])
         self.assertEqual("Sample comment\n", blockParameter.comment)
 
         self.assertEqual("blockParameter1D", blockParameterWritten.name)
@@ -220,17 +224,11 @@ class TestParameterBlock(unittest.TestCase):
         self.assertEqual("BlockParameterFunction", blockParameterWritten.function)
         self.assertEqual("BlockParameterDisplayname", blockParameterWritten.display_name)
         self.assertEqual("°C", blockParameterWritten.unit)
-        self.assertEqual(0.75, blockParameterWritten.values[0][0])
-        self.assertEqual(-0.25, blockParameterWritten.values[0][1])
-        self.assertEqual(0.5, blockParameterWritten.values[0][2])
-        self.assertEqual(1.5, blockParameterWritten.values[0][3])
+        np.testing.assert_array_equal(blockParameterWritten.values, blockParameter.values)
         self.assertEqual("Sample comment\n", blockParameterWritten.comment)
 
     def test_blockParameter2D(self):
-        dcm = DcmReader()
-        dcmWritten = DcmReader()
-        dcm.read("./Sample.dcm")
-        dcmWritten.read("./Sample_written.dcm")
+        dcm, dcmWritten = read_sample_round_trip()
         blockParameter = dcm.get_block_parameters()[1]
         blockParameterWritten = dcmWritten.get_block_parameters()[1]
 
@@ -269,10 +267,7 @@ class TestParameterBlock(unittest.TestCase):
 
 class TestCharacteristicLines(unittest.TestCase):
     def test_characteristicLine(self):
-        dcm = DcmReader()
-        dcmWritten = DcmReader()
-        dcm.read("./Sample.dcm")
-        dcmWritten.read("./Sample_written.dcm")
+        dcm, dcmWritten = read_sample_round_trip()
         characteristic = dcm.get_characteristic_lines()[0]
         characteristicWritten = dcmWritten.get_characteristic_lines()[0]
 
@@ -284,14 +279,8 @@ class TestCharacteristicLines(unittest.TestCase):
         self.assertEqual("CharacteristicLineDisplayname", characteristic.display_name)
         self.assertEqual("°", characteristic.unit_values)
         self.assertEqual("s", characteristic.unit_x)
-        self.assertEqual(0.0, characteristic.values[0.0])
-        self.assertEqual(80.0, characteristic.values[1.0])
-        self.assertEqual(120.0, characteristic.values[2.0])
-        self.assertEqual(180.0, characteristic.values[3.0])
-        self.assertEqual(220.0, characteristic.values[4.0])
-        self.assertEqual(260.0, characteristic.values[5.0])
-        self.assertEqual(300.0, characteristic.values[6.0])
-        self.assertEqual(340.0, characteristic.values[7.0])
+        np.testing.assert_array_equal(characteristic.coords[0], np.arange(8))
+        np.testing.assert_array_equal(characteristic.values, [0, 80, 120, 180, 220, 260, 300, 340])
         self.assertEqual("DISTRIBUTION X", characteristic.x_mapping)
         self.assertEqual("Sample comment\n", characteristic.comment)
 
@@ -303,22 +292,13 @@ class TestCharacteristicLines(unittest.TestCase):
         self.assertEqual("CharacteristicLineDisplayname", characteristicWritten.display_name)
         self.assertEqual("°", characteristicWritten.unit_values)
         self.assertEqual("s", characteristicWritten.unit_x)
-        self.assertEqual(0.0, characteristicWritten.values[0.0])
-        self.assertEqual(80.0, characteristicWritten.values[1.0])
-        self.assertEqual(120.0, characteristicWritten.values[2.0])
-        self.assertEqual(180.0, characteristicWritten.values[3.0])
-        self.assertEqual(220.0, characteristicWritten.values[4.0])
-        self.assertEqual(260.0, characteristicWritten.values[5.0])
-        self.assertEqual(300.0, characteristicWritten.values[6.0])
-        self.assertEqual(340.0, characteristicWritten.values[7.0])
+        np.testing.assert_array_equal(characteristicWritten.coords[0], characteristic.coords[0])
+        np.testing.assert_array_equal(characteristicWritten.values, characteristic.values)
         self.assertEqual("DISTRIBUTION X", characteristicWritten.x_mapping)
         self.assertEqual("Sample comment\n", characteristicWritten.comment)
 
     def test_fixedCharacteristicLine(self):
-        dcm = DcmReader()
-        dcmWritten = DcmReader()
-        dcm.read("./Sample.dcm")
-        dcmWritten.read("./Sample_written.dcm")
+        dcm, dcmWritten = read_sample_round_trip()
         characteristic = dcm.get_fixed_characteristic_lines()[0]
         characteristicWritten = dcmWritten.get_fixed_characteristic_lines()[0]
 
@@ -332,12 +312,8 @@ class TestCharacteristicLines(unittest.TestCase):
         )
         self.assertEqual("°", characteristic.unit_values)
         self.assertEqual("s", characteristic.unit_x)
-        self.assertEqual(45.0, characteristic.values[0.0])
-        self.assertEqual(90.0, characteristic.values[1.0])
-        self.assertEqual(135.0, characteristic.values[2.0])
-        self.assertEqual(180.0, characteristic.values[3.0])
-        self.assertEqual(225.0, characteristic.values[4.0])
-        self.assertEqual(270.0, characteristic.values[5.0])
+        np.testing.assert_array_equal(characteristic.coords[0], np.arange(6))
+        np.testing.assert_array_equal(characteristic.values, [45, 90, 135, 180, 225, 270])
         self.assertEqual("DISTRIBUTION X", characteristic.x_mapping)
         self.assertEqual("Sample comment\n", characteristic.comment)
 
@@ -351,20 +327,13 @@ class TestCharacteristicLines(unittest.TestCase):
         )
         self.assertEqual("°", characteristicWritten.unit_values)
         self.assertEqual("s", characteristicWritten.unit_x)
-        self.assertEqual(45.0, characteristicWritten.values[0.0])
-        self.assertEqual(90.0, characteristicWritten.values[1.0])
-        self.assertEqual(135.0, characteristicWritten.values[2.0])
-        self.assertEqual(180.0, characteristicWritten.values[3.0])
-        self.assertEqual(225.0, characteristicWritten.values[4.0])
-        self.assertEqual(270.0, characteristicWritten.values[5.0])
+        np.testing.assert_array_equal(characteristicWritten.coords[0], characteristic.coords[0])
+        np.testing.assert_array_equal(characteristicWritten.values, characteristic.values)
         self.assertEqual("DISTRIBUTION X", characteristicWritten.x_mapping)
         self.assertEqual("Sample comment\n", characteristicWritten.comment)
 
     def test_groupCharacteristicLine(self):
-        dcm = DcmReader()
-        dcmWritten = DcmReader()
-        dcm.read("./Sample.dcm")
-        dcmWritten.read("./Sample_written.dcm")
+        dcm, dcmWritten = read_sample_round_trip()
         characteristic = dcm.get_group_characteristic_lines()[0]
         characteristicWritten = dcmWritten.get_group_characteristic_lines()[0]
 
@@ -378,9 +347,8 @@ class TestCharacteristicLines(unittest.TestCase):
         )
         self.assertEqual("°", characteristic.unit_values)
         self.assertEqual("s", characteristic.unit_x)
-        self.assertEqual(-45.0, characteristic.values[1.0])
-        self.assertEqual(-90.0, characteristic.values[2.0])
-        self.assertEqual(-135.0, characteristic.values[3.0])
+        np.testing.assert_array_equal(characteristic.coords[0], [1, 2, 3])
+        np.testing.assert_array_equal(characteristic.values, [-45, -90, -135])
         self.assertEqual("DISTRIBUTION X", characteristic.x_mapping)
         self.assertEqual("Sample comment\n", characteristic.comment)
 
@@ -394,9 +362,8 @@ class TestCharacteristicLines(unittest.TestCase):
         )
         self.assertEqual("°", characteristicWritten.unit_values)
         self.assertEqual("s", characteristicWritten.unit_x)
-        self.assertEqual(-45.0, characteristicWritten.values[1.0])
-        self.assertEqual(-90.0, characteristicWritten.values[2.0])
-        self.assertEqual(-135.0, characteristicWritten.values[3.0])
+        np.testing.assert_array_equal(characteristicWritten.coords[0], characteristic.coords[0])
+        np.testing.assert_array_equal(characteristicWritten.values, characteristic.values)
         self.assertEqual("DISTRIBUTION X", characteristicWritten.x_mapping)
         self.assertEqual("Sample comment\n", characteristicWritten.comment)
 
@@ -407,10 +374,7 @@ class TestCharacteristicLines(unittest.TestCase):
 
 class TestCharacteristicMaps(unittest.TestCase):
     def test_characteristicMap(self):
-        dcm = DcmReader()
-        dcmWritten = DcmReader()
-        dcm.read("./Sample.dcm")
-        dcmWritten.read("./Sample_written.dcm")
+        dcm, dcmWritten = read_sample_round_trip()
         characteristic = dcm.get_characteristic_maps()[0]
         characteristicWritten = dcmWritten.get_characteristic_maps()[0]
 
@@ -423,18 +387,10 @@ class TestCharacteristicMaps(unittest.TestCase):
         self.assertEqual("bar", characteristic.unit_values)
         self.assertEqual("°C", characteristic.unit_x)
         self.assertEqual("m/s", characteristic.unit_y)
-        self.assertEqual(0.0, characteristic.values[1.0][1.0])
-        self.assertEqual(0.4, characteristic.values[1.0][2.0])
-        self.assertEqual(0.8, characteristic.values[1.0][3.0])
-        self.assertEqual(1.0, characteristic.values[1.0][4.0])
-        self.assertEqual(1.4, characteristic.values[1.0][5.0])
-        self.assertEqual(1.8, characteristic.values[1.0][6.0])
-        self.assertEqual(1.0, characteristic.values[2.0][1.0])
-        self.assertEqual(2.0, characteristic.values[2.0][2.0])
-        self.assertEqual(3.0, characteristic.values[2.0][3.0])
-        self.assertEqual(2.0, characteristic.values[2.0][4.0])
-        self.assertEqual(3.0, characteristic.values[2.0][5.0])
-        self.assertEqual(4.0, characteristic.values[2.0][6.0])
+        self.assertEqual((2, 6), characteristic.shape)
+        np.testing.assert_array_equal(characteristic.coords[0], [1, 2])
+        np.testing.assert_array_equal(characteristic.coords[1], [1, 2, 3, 4, 5, 6])
+        np.testing.assert_array_equal(characteristic.values, [[0, 0.4, 0.8, 1, 1.4, 1.8], [1, 2, 3, 2, 3, 4]])
         self.assertEqual("DISTRIBUTION X", characteristic.x_mapping)
         self.assertEqual("DISTRIBUTION Y", characteristic.y_mapping)
         self.assertEqual("Sample comment\n", characteristic.comment)
@@ -448,27 +404,15 @@ class TestCharacteristicMaps(unittest.TestCase):
         self.assertEqual("bar", characteristicWritten.unit_values)
         self.assertEqual("°C", characteristicWritten.unit_x)
         self.assertEqual("m/s", characteristicWritten.unit_y)
-        self.assertEqual(0.0, characteristicWritten.values[1.0][1.0])
-        self.assertEqual(0.4, characteristicWritten.values[1.0][2.0])
-        self.assertEqual(0.8, characteristicWritten.values[1.0][3.0])
-        self.assertEqual(1.0, characteristicWritten.values[1.0][4.0])
-        self.assertEqual(1.4, characteristicWritten.values[1.0][5.0])
-        self.assertEqual(1.8, characteristicWritten.values[1.0][6.0])
-        self.assertEqual(1.0, characteristicWritten.values[2.0][1.0])
-        self.assertEqual(2.0, characteristicWritten.values[2.0][2.0])
-        self.assertEqual(3.0, characteristicWritten.values[2.0][3.0])
-        self.assertEqual(2.0, characteristicWritten.values[2.0][4.0])
-        self.assertEqual(3.0, characteristicWritten.values[2.0][5.0])
-        self.assertEqual(4.0, characteristicWritten.values[2.0][6.0])
+        np.testing.assert_array_equal(characteristicWritten.coords[0], characteristic.coords[0])
+        np.testing.assert_array_equal(characteristicWritten.coords[1], characteristic.coords[1])
+        np.testing.assert_array_equal(characteristicWritten.values, characteristic.values)
         self.assertEqual("DISTRIBUTION X", characteristicWritten.x_mapping)
         self.assertEqual("DISTRIBUTION Y", characteristicWritten.y_mapping)
         self.assertEqual("Sample comment\n", characteristicWritten.comment)
 
     def test_fixedCharacteristicMap(self):
-        dcm = DcmReader()
-        dcmWritten = DcmReader()
-        dcm.read("./Sample.dcm")
-        dcmWritten.read("./Sample_written.dcm")
+        dcm, dcmWritten = read_sample_round_trip()
         characteristic = dcm.get_fixed_characteristic_maps()[0]
         characteristicWritten = dcmWritten.get_fixed_characteristic_maps()[0]
 
@@ -483,18 +427,9 @@ class TestCharacteristicMaps(unittest.TestCase):
         self.assertEqual("bar", characteristic.unit_values)
         self.assertEqual("°C", characteristic.unit_x)
         self.assertEqual("m/s", characteristic.unit_y)
-        self.assertEqual(0.0, characteristic.values[0.0][1.0])
-        self.assertEqual(0.4, characteristic.values[0.0][2.0])
-        self.assertEqual(0.8, characteristic.values[0.0][3.0])
-        self.assertEqual(1.0, characteristic.values[0.0][4.0])
-        self.assertEqual(1.4, characteristic.values[0.0][5.0])
-        self.assertEqual(1.8, characteristic.values[0.0][6.0])
-        self.assertEqual(1.0, characteristic.values[1.0][1.0])
-        self.assertEqual(2.0, characteristic.values[1.0][2.0])
-        self.assertEqual(3.0, characteristic.values[1.0][3.0])
-        self.assertEqual(2.0, characteristic.values[1.0][4.0])
-        self.assertEqual(3.0, characteristic.values[1.0][5.0])
-        self.assertEqual(4.0, characteristic.values[1.0][6.0])
+        np.testing.assert_array_equal(characteristic.coords[0], [0, 1])
+        np.testing.assert_array_equal(characteristic.coords[1], [1, 2, 3, 4, 5, 6])
+        np.testing.assert_array_equal(characteristic.values, [[0, 0.4, 0.8, 1, 1.4, 1.8], [1, 2, 3, 2, 3, 4]])
         self.assertEqual("DISTRIBUTION X", characteristic.x_mapping)
         self.assertEqual("DISTRIBUTION Y", characteristic.y_mapping)
         self.assertEqual("Sample comment\n", characteristic.comment)
@@ -510,27 +445,15 @@ class TestCharacteristicMaps(unittest.TestCase):
         self.assertEqual("bar", characteristicWritten.unit_values)
         self.assertEqual("°C", characteristicWritten.unit_x)
         self.assertEqual("m/s", characteristicWritten.unit_y)
-        self.assertEqual(0.0, characteristicWritten.values[0.0][1.0])
-        self.assertEqual(0.4, characteristicWritten.values[0.0][2.0])
-        self.assertEqual(0.8, characteristicWritten.values[0.0][3.0])
-        self.assertEqual(1.0, characteristicWritten.values[0.0][4.0])
-        self.assertEqual(1.4, characteristicWritten.values[0.0][5.0])
-        self.assertEqual(1.8, characteristicWritten.values[0.0][6.0])
-        self.assertEqual(1.0, characteristicWritten.values[1.0][1.0])
-        self.assertEqual(2.0, characteristicWritten.values[1.0][2.0])
-        self.assertEqual(3.0, characteristicWritten.values[1.0][3.0])
-        self.assertEqual(2.0, characteristicWritten.values[1.0][4.0])
-        self.assertEqual(3.0, characteristicWritten.values[1.0][5.0])
-        self.assertEqual(4.0, characteristicWritten.values[1.0][6.0])
+        np.testing.assert_array_equal(characteristicWritten.coords[0], characteristic.coords[0])
+        np.testing.assert_array_equal(characteristicWritten.coords[1], characteristic.coords[1])
+        np.testing.assert_array_equal(characteristicWritten.values, characteristic.values)
         self.assertEqual("DISTRIBUTION X", characteristicWritten.x_mapping)
         self.assertEqual("DISTRIBUTION Y", characteristicWritten.y_mapping)
         self.assertEqual("Sample comment\n", characteristicWritten.comment)
 
     def test_groupCharacteristicMap(self):
-        dcm = DcmReader()
-        dcmWritten = DcmReader()
-        dcm.read("./Sample.dcm")
-        dcmWritten.read("./Sample_written.dcm")
+        dcm, dcmWritten = read_sample_round_trip()
         characteristic = dcm.get_group_characteristic_maps()[0]
         characteristicWritten = dcmWritten.get_group_characteristic_maps()[0]
 
@@ -545,24 +468,11 @@ class TestCharacteristicMaps(unittest.TestCase):
         self.assertEqual("bar", characteristic.unit_values)
         self.assertEqual("°C", characteristic.unit_x)
         self.assertEqual("m/s", characteristic.unit_y)
-        self.assertEqual(1.0, characteristic.values[1.0][1.0])
-        self.assertEqual(2.0, characteristic.values[1.0][2.0])
-        self.assertEqual(3.0, characteristic.values[1.0][3.0])
-        self.assertEqual(2.0, characteristic.values[1.0][4.0])
-        self.assertEqual(3.0, characteristic.values[1.0][5.0])
-        self.assertEqual(4.0, characteristic.values[1.0][6.0])
-        self.assertEqual(2.0, characteristic.values[2.0][1.0])
-        self.assertEqual(4.0, characteristic.values[2.0][2.0])
-        self.assertEqual(6.0, characteristic.values[2.0][3.0])
-        self.assertEqual(3.0, characteristic.values[2.0][4.0])
-        self.assertEqual(4.0, characteristic.values[2.0][5.0])
-        self.assertEqual(5.0, characteristic.values[2.0][6.0])
-        self.assertEqual(3.0, characteristic.values[3.0][1.0])
-        self.assertEqual(6.0, characteristic.values[3.0][2.0])
-        self.assertEqual(9.0, characteristic.values[3.0][3.0])
-        self.assertEqual(7.0, characteristic.values[3.0][4.0])
-        self.assertEqual(8.0, characteristic.values[3.0][5.0])
-        self.assertEqual(9.0, characteristic.values[3.0][6.0])
+        np.testing.assert_array_equal(characteristic.coords[0], [1, 2, 3])
+        np.testing.assert_array_equal(characteristic.coords[1], [1, 2, 3, 4, 5, 6])
+        np.testing.assert_array_equal(
+            characteristic.values, [[1, 2, 3, 2, 3, 4], [2, 4, 6, 3, 4, 5], [3, 6, 9, 7, 8, 9]]
+        )
         self.assertEqual("DISTRIBUTION X", characteristic.x_mapping)
         self.assertEqual("DISTRIBUTION Y", characteristic.y_mapping)
         self.assertEqual("Sample comment\n", characteristic.comment)
@@ -578,24 +488,9 @@ class TestCharacteristicMaps(unittest.TestCase):
         self.assertEqual("bar", characteristicWritten.unit_values)
         self.assertEqual("°C", characteristicWritten.unit_x)
         self.assertEqual("m/s", characteristicWritten.unit_y)
-        self.assertEqual(1.0, characteristicWritten.values[1.0][1.0])
-        self.assertEqual(2.0, characteristicWritten.values[1.0][2.0])
-        self.assertEqual(3.0, characteristicWritten.values[1.0][3.0])
-        self.assertEqual(2.0, characteristicWritten.values[1.0][4.0])
-        self.assertEqual(3.0, characteristicWritten.values[1.0][5.0])
-        self.assertEqual(4.0, characteristicWritten.values[1.0][6.0])
-        self.assertEqual(2.0, characteristicWritten.values[2.0][1.0])
-        self.assertEqual(4.0, characteristicWritten.values[2.0][2.0])
-        self.assertEqual(6.0, characteristicWritten.values[2.0][3.0])
-        self.assertEqual(3.0, characteristicWritten.values[2.0][4.0])
-        self.assertEqual(4.0, characteristicWritten.values[2.0][5.0])
-        self.assertEqual(5.0, characteristicWritten.values[2.0][6.0])
-        self.assertEqual(3.0, characteristicWritten.values[3.0][1.0])
-        self.assertEqual(6.0, characteristicWritten.values[3.0][2.0])
-        self.assertEqual(9.0, characteristicWritten.values[3.0][3.0])
-        self.assertEqual(7.0, characteristicWritten.values[3.0][4.0])
-        self.assertEqual(8.0, characteristicWritten.values[3.0][5.0])
-        self.assertEqual(9.0, characteristicWritten.values[3.0][6.0])
+        np.testing.assert_array_equal(characteristicWritten.coords[0], characteristic.coords[0])
+        np.testing.assert_array_equal(characteristicWritten.coords[1], characteristic.coords[1])
+        np.testing.assert_array_equal(characteristicWritten.values, characteristic.values)
         self.assertEqual("DISTRIBUTION X", characteristicWritten.x_mapping)
         self.assertEqual("DISTRIBUTION Y", characteristicWritten.y_mapping)
         self.assertEqual("Sample comment\n", characteristicWritten.comment)
@@ -607,10 +502,7 @@ class TestCharacteristicMaps(unittest.TestCase):
 
 class TestDistribution(unittest.TestCase):
     def test_distribution(self):
-        dcm = DcmReader()
-        dcmWritten = DcmReader()
-        dcm.read("./Sample.dcm")
-        dcmWritten.read("./Sample_written.dcm")
+        dcm, dcmWritten = read_sample_round_trip()
         distribution = dcm.get_distributions()[0]
         distributionWritten = dcmWritten.get_distributions()[0]
 
@@ -621,9 +513,8 @@ class TestDistribution(unittest.TestCase):
         self.assertEqual("DistributionFunction", distribution.function)
         self.assertEqual("DistributionDisplayname", distribution.display_name)
         self.assertEqual("mm", distribution.unit_x)
-        self.assertEqual(1.0, distribution.values[0])
-        self.assertEqual(2.0, distribution.values[1])
-        self.assertEqual(3.0, distribution.values[2])
+        self.assertEqual((0,), distribution.shape)
+        np.testing.assert_array_equal(distribution.coords[0], [1, 2, 3])
         self.assertEqual("SST\n", distribution.comment)
 
         self.assertEqual(1, len(dcmWritten.get_distributions()))
@@ -633,10 +524,68 @@ class TestDistribution(unittest.TestCase):
         self.assertEqual("DistributionFunction", distributionWritten.function)
         self.assertEqual("DistributionDisplayname", distributionWritten.display_name)
         self.assertEqual("mm", distributionWritten.unit_x)
-        self.assertEqual(1.0, distributionWritten.values[0])
-        self.assertEqual(2.0, distributionWritten.values[1])
-        self.assertEqual(3.0, distributionWritten.values[2])
+        self.assertEqual((0,), distributionWritten.shape)
+        np.testing.assert_array_equal(distributionWritten.coords[0], distribution.coords[0])
         self.assertEqual("SST\n", distributionWritten.comment)
+
+
+class TestNumpyRoundTrip(unittest.TestCase):
+    def test_map_preserves_duplicate_coordinates_and_writes_array_edits(self):
+        source = (
+            "KONSERVIERUNG_FORMAT 2.0\n"
+            "KENNFELD repeated 3 2\n"
+            "  ST/X 8 6\n  ST/X 8\n"
+            "  ST/Y 4\n  WERT 10 20\n  WERT 30\n"
+            "  ST/Y 4\n  WERT 40 50 60\n"
+            "END\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "map.dcm"
+            path.write_text(source, encoding="utf-8")
+            original = DcmReader()
+            written = DcmReader()
+            with patch("dcmReader.dcm_reader.logger") as logger:
+                original.read(path)
+                table = original.get_characteristic_maps()[0]
+                self.assertIsInstance(table, DcmEntry)
+                self.assertIsInstance(table.values, np.ndarray)
+                np.testing.assert_array_equal(table.values, [[10, 20, 30], [40, 50, 60]])
+                table.values[1, 2] = 60 * 2
+                table.attrs["unit_values"] = "bar"
+                self.assertEqual("bar", table.unit_values)
+                original.write(path)
+                written.read(path)
+            logger.error.assert_not_called()
+        table = written.get_characteristic_maps()[0]
+        np.testing.assert_array_equal(table.coords[0], [4, 4])
+        np.testing.assert_array_equal(table.coords[1], [8, 6, 8])
+        np.testing.assert_array_equal(table.values, [[10, 20, 30], [40, 50, 120]])
+        self.assertEqual("bar", table.attrs["unit_values"])
+
+    def test_ragged_rows_and_large_integers_round_trip(self):
+        source = (
+            "KONSERVIERUNG_FORMAT 2.0\n"
+            "KENNFELD ragged 2 2\n"
+            "  ST/X 1 2\n"
+            "  ST/Y 1\n  WERT 9007199254740993 0.5\n"
+            "  ST/Y 2\n  WERT 3\n"
+            "END\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ragged.dcm"
+            path.write_text(source, encoding="utf-8")
+            original = DcmReader()
+            written = DcmReader()
+            with self.assertLogs("dcmReader.dcm_reader", level="ERROR") as logged:
+                original.read(path)
+                original.write(path)
+                written.read(path)
+            self.assertEqual(2, len(logged.records))
+        table = written.get_characteristic_maps()[0]
+        self.assertEqual((2,), table.shape)
+        self.assertEqual(9007199254740993, table.values[0][0])
+        self.assertEqual(0.5, table.values[0][1])
+        np.testing.assert_array_equal(table.values[1], [3])
 
 
 if __name__ == "__main__":

@@ -1,80 +1,40 @@
-"""
-Definition of DCM parameter block
-"""
-from dataclasses import dataclass
+"""Definition of a DCM parameter block."""
+
+from __future__ import annotations
+
+from itertools import groupby
+
+from dcmReader.dcm_entry import DcmEntry, _MetadataField, _format_data
 
 
-@dataclass
-class DcmParameterBlock:
-    """Definition of a block parameter
+class DcmParameterBlock(DcmEntry):
+    """A vector or a matrix of numeric or text values."""
 
-    Attributes:
-        name (str):         Name of the block parameter
-        description (str):  Description of the block parameter, started by LANGNAME in DCM
-        display_name (str): Block parameter name according asam-2mc, started by DISPLAYNAME in DCM
-        variants (dict):    Variants for the block parameter, started by VAR in DCM
-        function (str):     Name of the assigned function, started by FUNKTION in DCM
-        unit (str):         Unit of the block parameters, started by EINHEIT_W in DCM
-        values (list):      Rows of numbers (WERT) or strings (TEXT) in the block parameter
-        x_dimension (int):  Dimension in x direction of the block parameter
-        y_dimension (int):  Dimension in y direction of the block parameter
-        comment (str):      Block comment
-    """
+    _unit_fields = {"EINHEIT_W": "unit"}
 
-    def __init__(self, name):
-        self.name = name
-        self.values = []
-        self.description = None
-        self.display_name = None
-        self.variants = {}
-        self.function = None
-        self.unit = None
-        self.x_dimension = 0
-        self.y_dimension = 0
-        self.comment = None
+    unit: _MetadataField[str | None] = _MetadataField()
 
-    def __str__(self):
-        value = f"FESTWERTEBLOCK {self.name} {self.x_dimension}"
-        if self.y_dimension > 1:
-            value += f" @ {self.y_dimension}\n"
-        else:
-            value += "\n"
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.x_dimension: int | None = None
+        self.y_dimension: int | None = None
 
-        if self.comment:
-            for line in self.comment.splitlines(True):
-                value += f"* {line}"
-        if self.description:
-            value += f'  LANGNAME      "{self.description}"\n'
-        if self.function:
-            value += f'  FUNKTION      "{self.function}"\n'
-        if self.display_name:
-            value += f"  DISPLAYNAME   {self.display_name}\n"
-        if self.unit is not None:
-            value += f'  EINHEIT_W     "{self.unit}"\n'
-        if self.values:
-            for entry in self.values:
-                if entry and isinstance(entry[0], str):
-                    texts = " ".join(f'"{text}"' for text in entry)
-                    value += f"  TEXT          {texts}\n"
-                else:
-                    value += f'  WERT          {" ".join([str(x) for x in entry])}\n'
+    def __str__(self) -> str:
+        matrix = self.y_dimension not in (None, 1) or self.values.ndim == 2
+        width = self.x_dimension if self.x_dimension is not None else self.shape[-1]
+        height = self.y_dimension if self.y_dimension is not None else self.shape[0]
+        header = f"FESTWERTEBLOCK {self.name} {width}"
+        if matrix:
+            header += f" @ {height}"
+        data = []
+        rows = self.values if matrix else (self.values,)
+        for row in rows:
+            for index, (is_text, tokens) in enumerate(groupby(row, key=_is_text)):
+                if matrix and index:
+                    raise ValueError(f"Matrix row in {self.name} mixes WERT and TEXT")
+                data.append(_format_data("TEXT" if is_text else "WERT", tokens))
+        return self._format_block(header, data)
 
-        for var_name, var_value in self.variants.items():
-            value += f"  VAR           {var_name}={var_value}\n"
 
-        value += "END"
-
-        return value
-
-    def __lt__(self, other):
-        if (
-            self.function is not None
-            and other.function is not None
-            and self.description is not None
-            and other.description is not None
-        ):
-            return (
-                self.function < other.function and self.description < other.description
-            )
-
-        return self.name < other.name
+def _is_text(value: object) -> bool:
+    return isinstance(value, str)
