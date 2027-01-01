@@ -8,9 +8,10 @@ from numpy.typing import NDArray
 
 
 def _as_array(values: list, elements: Iterable) -> NDArray:
-    """Keep mixed text/numbers and integers that would lose precision."""
+    """Preserve editable text, mixed types and large integer precision."""
     array = np.asarray(values)
-    if array.dtype.kind in "US" and any(not isinstance(value, str) for value in elements):
+    # Fixed-width strings silently truncate longer in-place edits.
+    if array.dtype.kind in "US":
         return np.asarray(values, dtype=object)
     if array.dtype.kind == "f" and any(
         isinstance(value, (int, np.integer)) and abs(int(value)) > 2**53 for value in elements

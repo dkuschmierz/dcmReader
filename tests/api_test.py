@@ -233,6 +233,21 @@ def test_matrix_and_textstring():
     assert d.loads(d.dumps(doc, mode="canonical")) == doc
 
 
+@pytest.mark.parametrize(
+    "dimensions, rows, index, expected",
+    [
+        ("2", 'TEXT "true" "true"', 1, ["true", "false"]),
+        ("1 @ 2", 'TEXT "true"\nTEXT "true"', (1, 0), [["true"], ["false"]]),
+    ],
+)
+def test_edit_longer_block_text(dimensions, rows, index, expected):
+    doc = d.loads(HEADER + f"FESTWERTEBLOCK Flags {dimensions}\n{rows}\nEND\n", strict=True)
+    doc["Flags"].values[index] = "false"
+    assert doc["Flags"].values.tolist() == expected
+    saved = d.loads(d.dumps(doc), strict=True)
+    assert saved["Flags"].values.tolist() == expected
+
+
 def test_comparison_summary():
     old = d.DcmDocument([d.Curve("C", x=[1, 2], values=[1, 2], unit="Nm")])
     new = d.DcmDocument([d.Curve("C", x=[1, 2], values=[3, 2], unit="Nm")])
