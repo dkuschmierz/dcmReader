@@ -6,10 +6,24 @@ from tempfile import NamedTemporaryFile
 
 from .document import DcmDocument
 from .exceptions import DcmSerializationError
+from .parser import _COMMENTS
 
 
-def functions(entries):
-    return "FUNKTIONEN\n" + "".join(f"  {e}\n" for e in entries) + "END\n"
+def functions(entries, comments=""):
+    return "FUNKTIONEN\n" + comments + "".join(f"  {e}\n" for e in entries) + "END\n"
+
+
+def _edited_functions(record, group, raw):
+    # Replay the original block so comments and blank lines keep their positions.
+    entries = iter(record)
+    retained = set(group)
+    for line in raw.splitlines(keepends=True):
+        if line.split(maxsplit=1)[:1] == ["FKT"]:
+            entry = next(entries)
+            if entry in retained:
+                yield f"  {entry}\n"
+        else:
+            yield line
 
 
 def render(record, version):
@@ -36,6 +50,8 @@ class DcmWriter:
                         group = tuple(f for f in record if f in remaining)
                         remaining.difference_update(group)
                         current = functions(group)
+                        if current != doc.original.get(record):
+                            current = "".join(_edited_functions(record, group, raw))
                     elif record == "version":
                         current = render(record, doc.version)
                     elif record in entries:
@@ -61,7 +77,14 @@ class DcmWriter:
             if record is None:
                 yield raw
         yield render("version", doc.version)
-        yield functions(sorted(doc.functions) if mode == "canonical" else doc.functions)
+        comments = "".join(
+            line + "\n"
+            for record, raw in doc.layout
+            if isinstance(record, tuple)
+            for line in raw.splitlines()
+            if line.lstrip().startswith(_COMMENTS)
+        )
+        yield functions(sorted(doc.functions) if mode == "canonical" else doc.functions, comments)
         if not before:
             after = False
             for record, raw in doc.layout:

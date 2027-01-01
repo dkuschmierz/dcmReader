@@ -283,3 +283,103 @@ def test_plots():
 
     d.Curve("C", x=[1, 2], values=[1, 2]).plot()
     plt.close("all")
+
+
+@pytest.mark.parametrize("kind", ["FESTWERT", "TEXTSTRING"])
+def test_edit_longer_scalar_text(kind):
+    doc = d.loads(HEADER + f'{kind} A\nTEXT "true"\nEND\n', strict=True)
+    doc["A"].values[()] = "false"
+    assert doc["A"].text == "false"
+    assert d.loads(d.dumps(doc), strict=True)["A"].text == "false"
+
+
+@pytest.mark.parametrize("tokens, bad", [("1 2", 1.9), ("1.5 2.5", 2**53 + 1)])
+def test_lossy_numeric_edit(tokens, bad):
+    source = HEADER + f"FESTWERTEBLOCK A 2\nWERT {tokens}\nEND\n"
+    doc = d.loads(source, strict=True)
+    values = doc["A"].values
+    with pytest.raises(ValueError):
+        values[0] = bad
+    with pytest.raises(ValueError):
+        values[:] = [3.0, bad]
+    assert d.dumps(doc) == source
+    values[:] = [3.0, 4]
+    assert d.loads(d.dumps(doc), strict=True)["A"].values.tolist() == [3, 4]
+
+
+def test_numeric_scalar_and_axis_edits():
+    doc = d.loads(HEADER + "FESTWERT A\nWERT 1\nEND\nKENNLINIE C 2\nST/X 1 2\nWERT 3 4\nEND\n", strict=True)
+    with pytest.raises(ValueError):
+        doc["A"].values[()] = 1.5
+    with pytest.raises(ValueError):
+        doc["C"].x[1] = 2.5
+    assert doc["A"].value == 1
+    assert doc["C"].x.tolist() == [1, 2]
+
+
+def test_mapping_in_comment():
+    source = HEADER + "KENNLINIE C 2\n*SSTX RPM\n* check SSTX value\nST/X 1 2\nWERT 3 4\nEND\n"
+    doc = d.loads(source, strict=True)
+    doc["C"].values[0] = 5
+    curve = d.loads(d.dumps(doc), strict=True)["C"]
+    assert curve.x_mapping == "RPM"
+    assert curve.comment == "check SSTX value\n"
+
+
+@pytest.mark.parametrize("field", ["LANGNAME", "EINHEIT_W"])
+def test_duplicate_metadata(field):
+    source = HEADER + f'FESTWERT A\n{field} "first"\n{field} "last"\nWERT 1\nEND\n'
+    assert d.loads(source).validate()
+    with pytest.raises(d.DcmValidationError, match=f"duplicate {field}"):
+        d.loads(source, strict=True)
+
+
+def test_duplicate_axis_mapping():
+    source = HEADER + "KENNLINIE C 2\n*SSTX RPM\n* SSTX Speed\nST/X 1 2\nWERT 3 4\nEND\n"
+    assert d.loads(source)["C"].x_mapping == "Speed"
+    with pytest.raises(d.DcmValidationError, match="duplicate SSTX"):
+        d.loads(source, strict=True)
+
+
+def test_mixed_precision_delta():
+    old = d.DcmDocument([d.Block("B", values=[2**53 + 1, 1])])
+    new = d.DcmDocument([d.Block("B", values=[float(2**53), 1.0])])
+    for left, right in ((old, new), (new, old)):
+        assert "maximum delta: 1" in left.compare(right, atol=0.1).details["B"]
+        assert not left.compare(right, atol=1).modified
+
+
+def test_overflow_is_atomic():
+    limit = 2**63 - 1
+    values = d.Block("B", values=[0, limit]).values
+    with pytest.raises(OverflowError):
+        values[:] += 1
+    assert values.tolist() == [0, limit]
+    with pytest.raises(OverflowError):
+        values *= 2
+    values[:] -= 1
+    assert values.tolist() == [-1, limit - 1]
+    unsigned = d.Block("B", values=np.array([0], dtype=np.uint64)).values
+    with pytest.raises(OverflowError):
+        unsigned -= 1
+    assert unsigned.tolist() == [0]
+
+
+@pytest.mark.parametrize("name", [" A ", '"A"'])
+@pytest.mark.parametrize("kind", ["FESTWERT", "TEXTSTRING"])
+def test_quoted_scalar_name(kind, name):
+    quoted = name.replace('"', '\\"')
+    doc = d.loads(HEADER + f'{kind} "{quoted}"\nTEXT "one"\nEND\n', strict=True)
+    doc[name].text = "two"
+    for mode in ("canonical", "preserve"):
+        assert d.loads(d.dumps(doc, mode=mode), strict=True)[name].text == "two"
+
+
+def test_function_comments_after_edit():
+    source = HEADER + 'FUNKTIONEN\n  * before\n  FKT F "1"\n! after\nEND\n'
+    doc = d.loads(source, strict=True)
+    doc.functions["F"].version = "2"
+    assert d.dumps(doc) == source.replace('"1"', '"2"')
+    canonical = d.dumps(doc, mode="canonical")
+    assert "* before" in canonical and "! after" in canonical
+    assert d.loads(canonical, strict=True).functions["F"].version == "2"

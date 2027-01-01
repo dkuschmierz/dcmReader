@@ -252,15 +252,18 @@ class DcmParser:
             if line.startswith(_COMMENTS):
                 comment = line[1:].strip()
                 for field, attr in mappings.items():
-                    match = re.search(rf"{field}\s+(.+)", comment)
+                    match = re.fullmatch(rf"{field}\s+(.+)", comment)
                     if match:
+                        if field in seen:
+                            self.issues.append((source.number, f"{entry.name}: duplicate {field}"))
+                        seen.add(field)
                         setattr(entry, attr, match.group(1))
                         break
                 else:
                     entry.comment = (entry.comment or "") + comment + "\n"
                 continue
             field = line.split(maxsplit=1)[0]
-            if isinstance(entry, DcmParameter) and field in ("TEXT", "WERT"):
+            if field in fields or (isinstance(entry, DcmParameter) and field in ("TEXT", "WERT")):
                 if field in seen and not (field == "TEXT" and isinstance(entry, TextString)):
                     self.issues.append((source.number, f"{entry.name}: duplicate {field}"))
                 seen.add(field)

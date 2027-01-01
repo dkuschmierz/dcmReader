@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from dcmReader.models.arrays import _as_vector
 from dcmReader.models.entry import DcmEntry, _format_data, _MetadataField
 
 
@@ -40,10 +41,10 @@ class DcmParameter(DcmEntry):
     def value(self, value: int | float | None) -> None:
         text = self.text
         if value is not None:
-            self.values = np.asarray(value)
+            self.values = _as_vector([value]).reshape(())
             self._alternate_text = text
         elif self.value is not None:
-            self.values = np.asarray(text) if text is not None else np.empty(0)
+            self.values = np.asarray(text, dtype=object) if text is not None else np.empty(0)
             self._alternate_text = None
 
     @property
@@ -59,7 +60,7 @@ class DcmParameter(DcmEntry):
         if self.value is not None:
             self._alternate_text = text
         else:
-            self.values = np.asarray(text) if text is not None else np.empty(0)
+            self.values = np.asarray(text, dtype=object) if text is not None else np.empty(0)
 
     def __str__(self) -> str:
         if self.values.ndim and self.values.size:
@@ -69,7 +70,10 @@ class DcmParameter(DcmEntry):
             data.append(_format_data("WERT", self.values.reshape(1)))
         if self.text is not None:
             data.append(_format_data("TEXT", np.asarray([self.text]), self._quote))
-        return self._format_block(f"{self._type_name} {self.name}", data)
+        name = self.name
+        if name != name.strip() or name.startswith('"'):
+            name = self._quote(name)
+        return self._format_block(f"{self._type_name} {name}", data)
 
 
 class TextString(DcmParameter):

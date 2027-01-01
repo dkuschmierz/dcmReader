@@ -60,6 +60,16 @@ Use `doc.get_all(name)` and inspect `.variants` before selecting an entry.
 
 Every entry has `.values`, `.coords`, `.attrs`, `.dims`, `.dtype`, `.shape`, `.size` and `.ndim`.
 NumPy indexing is positional. Duplicate coordinates survive parsing.
+Indexed assignments to numeric arrays created by the reader reject lossy conversions before changing any cells.
+For example, assigning `1.9` to an integer array raises `ValueError`. To allow fractions, first use
+`entry.values = entry.values.astype(float)` if all existing integers fit exactly in a float, or use
+`entry.values = entry.values.astype(object)` for mixed precision. Writes through plain NumPy views
+such as `np.asarray(entry.values)` or functions such as `np.copyto` bypass this check.
+
+Integer arrays and slices check `+=`, `-=` and `*=` with integer operands for overflow before writing.
+For a single cell, use `values[i] = int(values[i]) + 1` to do the arithmetic in Python. NumPy scalar
+arithmetic such as `values[i] += 1` and separate expressions such as `values + 1` can overflow before assignment.
+
 Dimensions are inferred at construction. When resizing arrays, update the corresponding coordinates and
 declared `x_dimension` or `y_dimension` before validation.
 Scalar arrays have shape `()`. A block with explicit `@ 1` has shape `(1, nx)` in the document API.
@@ -71,7 +81,7 @@ Both inspect input sequentially. Writing a filtered document exports only that s
 ## Validation and fidelity
 
 - Permissive reading retains inconsistent dimensions and ragged rows for inspection. Ragged matrices use an object array of row arrays. Call `doc.validate()` for issues with source, line and message.
-- `strict=True` rejects unsupported versions, missing references, duplicate names, unknown fields and inconsistent dimensions. Syntax errors such as a missing END fail in either mode. Catch `dcm.DcmError` for DCM exceptions.
+- `strict=True` rejects unsupported versions, missing references, duplicate names, repeated metadata fields, unknown fields and inconsistent dimensions. Syntax errors such as a missing END fail in either mode. Catch `dcm.DcmError` for DCM exceptions.
 - Integer tokens and integral scientific notation retain integer precision. Fractional values use binary floating point. Non-finite numeric payloads are rejected.
 - The default `mode="preserve"` retains original text for unchanged blocks, including comments, unknown lines and ordering. Edited blocks are regenerated. Formatting and placement of extra fields within them may change. New entries are appended. Use the same encoding when writing.
 - `mode="canonical"` normalizes blocks and sorts entries by function, description and name. Top-level comments and unsupported lines may move. Use preservation mode for vendor extensions. Review diagnostics before overwriting an original file.

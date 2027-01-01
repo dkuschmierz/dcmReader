@@ -6,6 +6,18 @@ from numbers import Real
 import numpy as np
 
 
+def _delta(a, b):
+    # Subtract the integral part exactly before accounting for any fraction.
+    if isinstance(a, float) and isinstance(b, int):
+        a, b = b, a
+    if isinstance(a, int) and isinstance(b, float) and np.isfinite(b):
+        whole = int(b)
+        if b == whole:
+            return abs(a - whole)
+        return abs((a - whole) - (b - whole))
+    return abs(a - b)
+
+
 def equal(a, b, rtol=0, atol=0):
     # Preserve mixed types and large integers when comparing Python sequences.
     if isinstance(a, (list, tuple)):
@@ -33,7 +45,7 @@ def equal(a, b, rtol=0, atol=0):
         return True
     if not (rtol or atol) or not isinstance(a, Real) or not isinstance(b, Real):
         return False
-    return abs(a - b) <= atol + rtol * abs(b)
+    return _delta(a, b) <= (atol + rtol * abs(b) if rtol else atol)
 
 
 def changes(a, b, rtol, atol):
@@ -97,7 +109,7 @@ def compare(old, new, rtol=0, atol=0):
                             for x, y in zip(a.values.flat, b.values.flat, strict=True):
                                 if not equal(x, y, rtol, atol):
                                     count += 1
-                                    maximum = max(maximum, abs(x.item() - y.item()))
+                                    maximum = max(maximum, _delta(x.item(), y.item()))
                             unit = getattr(b, "unit", None) or ""
                             result.details[key] = (
                                 f"Changed cells: {count}/{a.size}, maximum delta: {maximum} {unit}".strip()
