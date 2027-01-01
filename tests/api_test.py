@@ -30,6 +30,22 @@ def test_preserve_and_canonical():
     assert canonical.index("FESTWERT A") < canonical.index("FESTWERT B")
 
 
+@pytest.mark.parametrize("mode", ["preserve", "canonical"])
+@pytest.mark.parametrize("name", ['""', '"   "', '" Count "', r'"\"Count\""', "Count"])
+def test_display_name_round_trip(name, mode):
+    source = HEADER + f"FESTWERT A\n DISPLAYNAME {name}\n WERT 1\nEND\n"
+    doc = d.loads(source, strict=True)
+    if mode == "preserve":
+        assert d.dumps(doc) == source
+        doc["A"].value = 2
+
+    saved = d.dumps(doc, mode=mode)
+    entry = d.loads(saved, strict=True)["A"]
+    assert entry.display_name == doc["A"].display_name
+    assert entry.value == doc["A"].value
+    assert any(line.split(maxsplit=1) == ["DISPLAYNAME", name] for line in saved.splitlines())
+
+
 def test_document():
     doc = d.load(SAMPLE, strict=True)
     assert doc == d.loads(d.dumps(doc, mode="canonical"))
