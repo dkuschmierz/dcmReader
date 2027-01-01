@@ -100,7 +100,11 @@ class DcmEntry(ArrayTools):
         for field, attr in self._common_fields.items():
             value = getattr(self, attr)
             if value is not None:
-                formatted = value if field == "DISPLAYNAME" else self._quote(value)
+                # Bare display names must survive whitespace stripping and quote detection in parse_string.
+                if field == "DISPLAYNAME" and value and value == value.strip() and not value.startswith('"'):
+                    formatted = value
+                else:
+                    formatted = self._quote(value)
                 lines.append(f"  {field:<14}{formatted}")
         for field, attr in self._unit_fields.items():
             value = getattr(self, attr)
