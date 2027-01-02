@@ -21,12 +21,13 @@ from dcmReader.models.group_characteristic_map import DcmGroupCharacteristicMap
 from dcmReader.models.map import DcmCharacteristicMap
 from dcmReader.models.parameter import DcmParameter, TextString
 
+from . import coding
 from .exceptions import DcmParseError, DcmUnsupportedFormatError
 from .models.arrays import _as_matrix, _as_vector
 
 logger = logging.getLogger("dcmReader.dcm_reader")
 _COMMENTS = ("!", "*", ".")
-_QUOTED_VALUE = r'"((?:[^"\\]|\\.)*)"'
+_QUOTED_VALUE = coding.QUOTED
 _ENTRY_TYPES: dict[
     str,
     type[DcmParameter]
@@ -76,6 +77,8 @@ class DcmParser:
         self.issues = []
         self.layout = []
         self._functions_list = []
+        self.variant_criteria = {}
+        self.module_headers = {}
 
     def decode(self, text):
         if self.legacy or text is None:
@@ -86,6 +89,8 @@ class DcmParser:
         source = Source(stream)
         label = getattr(stream, "name", "<string>")
         context = ""
+        module = None
+        seen = set()
         try:
             for raw in source:
                 line = raw.strip()
@@ -94,11 +99,35 @@ class DcmParser:
                 record = None
                 if line and not line.startswith(_COMMENTS):
                     keyword, *rest = line.split(maxsplit=1)
+                    if keyword != "MODULKOPF":
+                        module = None
+                    if keyword in ("FUNKTIONEN", "VARIANTENKODIERUNG"):
+                        if rest or keyword in seen:
+                            self.issues.append((start, f"Invalid or duplicate {keyword}"))
+                        seen.add(keyword)
                     if not self.version:
                         if keyword != "KONSERVIERUNG_FORMAT" or not rest or not re.fullmatch(r"\d+\.\d+", rest[0]):
                             raise DcmUnsupportedFormatError(f"{label}:{start}: invalid format declaration")
                         self.version = rest[0]
                         record = "version"
+                    elif keyword == "VARIANTENKODIERUNG":
+                        self._read_criteria(source)
+                        record = "criteria"
+                    elif keyword == "MODULKOPF":
+                        match = coding.MODULE.fullmatch(line)
+                        if not match or not (match[1] or module):
+                            raise ValueError(f"Invalid module header: {line}")
+                        if match[1]:
+                            module = match[1]
+                            if module in self.module_headers:
+                                self.issues.append((start, f"Duplicate module header {module}"))
+                            record = "module " + module
+                        self.module_headers.setdefault(module, []).append(self.decode(match[2]))
+                        if not record and capture:
+                            while self.layout[-1][0] is None:
+                                source.raw.insert(0, self.layout.pop()[1])
+                            record, previous = self.layout.pop()
+                            source.raw.insert(0, previous)
                     elif keyword == "FUNKTIONEN":
                         before = len(self._functions_list)
                         self._read_functions(source)
@@ -125,22 +154,29 @@ class DcmParser:
         except (ValueError, IndexError, OverflowError) as err:
             raise DcmParseError(f"{label}:{source.number} {context}: {err}") from err
 
+    def _read_criteria(self, source):
+        for line in self._block_lines(source, "VARIANTENKODIERUNG"):
+            if line.startswith(_COMMENTS):
+                continue
+            match = re.fullmatch(rf"KRITERIUM\s+({coding.IDENTIFIER})\s+(.+)", line)
+            if not match:
+                raise ValueError(f"Invalid criterion: {line}")
+            if match[1] in self.variant_criteria:
+                self.issues.append((source.number, f"Duplicate criterion {match[1]}"))
+            self.variant_criteria[match[1]] = list(coding.tokens(match[2], self))
+        if not self.variant_criteria:
+            self.issues.append((source.number, "Empty variant coding"))
+
     def parse_variant(self, line: str) -> dict[str, int | float | str]:
-        """Parse a numeric or text VAR field."""
-        match = re.fullmatch(r"VAR\s+(.*?)=(.*)", line.strip())
-        if not match:
+        parts = line.split(maxsplit=1)
+        if len(parts) != 2 or parts[0] != "VAR":
             raise ValueError(f"Invalid variant: {line}")
-        name, value = match.groups()
-        value = value.strip()
-        quoted = re.fullmatch(_QUOTED_VALUE, value)
-        if not name.strip() or not value or (value.startswith('"') and not quoted):
-            raise ValueError(f"Invalid variant: {line}")
-        if quoted:
-            return {name.strip(): self.decode(quoted.group(1))}
-        try:
-            return {name.strip(): self.convert_value(value)}
-        except ValueError:
-            return {name.strip(): value.strip('" ')}
+        result = {}
+        for name, value in coding.tokens(parts[1], self, assignments=True):
+            if name in result:
+                raise ValueError(f"Duplicate variant {name}")
+            result[name] = value
+        return result
 
     def parse_string(self, line: str) -> str:
         """Parse a text field."""
@@ -166,6 +202,8 @@ class DcmParser:
     @staticmethod
     def convert_value(value: str) -> int | float:
         """Convert a DCM number to an int or float."""
+        if not coding.NUMBER.fullmatch(value):
+            raise ValueError(f"Cannot convert {value} from string to number.")
         try:
             return int(value)
         except ValueError:
@@ -202,6 +240,8 @@ class DcmParser:
                 raise ValueError(f"Invalid function declaration: {line}")
             if '"' in match[1]:
                 raise ValueError(f"Malformed function declaration: {line}")
+            if match[2] is None:
+                self.issues.append((source.number, "Missing FKT version"))
             function = DcmFunction(match[1], self.decode(match[2]), self.decode(match[3]))
             function._legacy = self.legacy
             function.line = source.number
@@ -214,25 +254,30 @@ class DcmParser:
         if not heading:
             raise ValueError(f"Invalid DCM entry header: {header}")
         if issubclass(entry_type, DcmParameter):
+            if not heading.startswith('"') and not coding.NAME.fullmatch(heading):
+                self.issues.append((source.number, f"Invalid parameter name {heading}"))
             scalar = entry_type(self.parse_string(header))
             self._read_parameter(scalar, self._data_lines(scalar, source))
             return scalar
         if entry_type is DcmParameterBlock:
-            match = re.fullmatch(r"(.+?)\s+(\d+)(?:\s+@\s+(\d+))?", heading)
+            match = re.fullmatch(r"(.+?)\s+([0-9]+)(?:\s+@\s+([0-9]+))?", heading)
         elif issubclass(entry_type, DcmCharacteristicMap):
-            match = re.fullmatch(r"(.+?)\s+(\d+)\s+(\d+)", heading)
+            match = re.fullmatch(r"(.+?)\s+([0-9]+)\s+([0-9]+)", heading)
         else:
-            match = re.fullmatch(r"(.+?)\s+(\d+)", heading)
+            match = re.fullmatch(r"(.+?)\s+([0-9]+)", heading)
         if not match:
             raise ValueError(f"Invalid DCM entry header: {header}")
         name, width, *height = match.groups()
+        if not coding.NAME.fullmatch(name):
+            self.issues.append((source.number, f"Invalid parameter name {name}"))
         entry = entry_type(name)
         assert not isinstance(entry, DcmParameter)
+        entry.line = source.number
         entry.x_dimension = int(width)
         data = self._data_lines(entry, source)
         if isinstance(entry, DcmParameterBlock):
             entry.y_dimension = int(height[0]) if height[0] is not None else 1
-            self._read_parameter_block(entry, data)
+            self._read_parameter_block(entry, data, height[0] is not None)
             if height[0] is not None and entry.y_dimension == 1 and not self.legacy:
                 entry.values = entry.values.reshape(1, -1)
         elif isinstance(entry, DcmCharacteristicMap):
@@ -287,7 +332,7 @@ class DcmParser:
                 entry.extra_lines.append(line)
                 self.logger.warning("Unknown parameter field: %s", line)
 
-    def _read_parameter_block(self, entry: DcmParameterBlock, lines: Iterable[tuple[str, str]]) -> None:
+    def _read_parameter_block(self, entry: DcmParameterBlock, lines: Iterable[tuple[str, str]], matrix=False) -> None:
         rows: list[list] = []
         for field, line in lines:
             if field in ("WERT", "TEXT"):
@@ -298,6 +343,8 @@ class DcmParser:
             else:
                 entry.extra_lines.append(line)
                 self.logger.warning("Unknown parameter field: %s", line)
+        if matrix and len(rows) != entry.y_dimension:
+            self.issues.append((entry.line, f"{entry.name}: invalid matrix row count"))
         if entry.y_dimension == 1:
             values = list(chain.from_iterable(rows))
             if len(values) != entry.x_dimension:
@@ -312,9 +359,11 @@ class DcmParser:
         self, entry: DcmCharacteristicLine | DcmDistribution, lines: Iterable[tuple[str, str]]
     ) -> None:
         x_axis = []
-        values = []
+        values: list[int | float | str] = []
         for field, line in lines:
             if field == "ST/X":
+                if values:
+                    self.issues.append((entry.line, f"{entry.name}: ST/X after WERT"))
                 x_axis.extend(self.parse_block_parameters(line))
             elif field == "WERT" and isinstance(entry, DcmCharacteristicLine):
                 values.extend(self.parse_block_parameters(line))
@@ -331,12 +380,16 @@ class DcmParser:
 
     def _read_map(self, entry: DcmCharacteristicMap, lines: Iterable[tuple[str, str]]) -> None:
         x_axis = []
-        y_axis = []
+        y_axis: list[int | float] = []
         rows: list[list] = []
         for field, line in lines:
             if field == "ST/X":
+                if y_axis:
+                    self.issues.append((entry.line, f"{entry.name}: ST/X after ST/Y"))
                 x_axis.extend(self.parse_block_parameters(line))
             elif field == "ST/Y":
+                if not x_axis:
+                    self.issues.append((entry.line, f"{entry.name}: ST/Y before ST/X"))
                 y_axis.append(self.convert_value(line.split(maxsplit=1)[1]))
                 rows.append([])
             elif field == "WERT":

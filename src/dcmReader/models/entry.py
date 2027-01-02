@@ -41,8 +41,8 @@ class DcmEntry(ArrayTools):
 
     _common_fields: ClassVar[dict[str, str]] = {
         "LANGNAME": "description",
-        "FUNKTION": "function",
         "DISPLAYNAME": "display_name",
+        "FUNKTION": "function",
     }
     _unit_fields: ClassVar[dict[str, str]] = {}
     _mapping_fields: ClassVar[dict[str, str]] = {}
@@ -98,10 +98,20 @@ class DcmEntry(ArrayTools):
     def _format_metadata(self) -> list[str]:
         lines = [f"* {line}" for line in (self.comment or "").splitlines()]
         for field, attr in self._common_fields.items():
+            if field == "FUNKTION" and self.variants:
+                from ..coding import format_variant
+
+                pairs = [f"{name}={format_variant(value)}" for name, value in self.variants.items()]
+                lines.append("  VAR           " + " ".join(pairs))
             value = getattr(self, attr)
             if value is not None:
                 # Bare display names must survive whitespace stripping and quote detection in parse_string.
-                if field == "DISPLAYNAME" and value and value == value.strip() and not value.startswith('"'):
+                if (
+                    field in ("DISPLAYNAME", "FUNKTION")
+                    and value
+                    and value == value.strip()
+                    and not value.startswith('"')
+                ):
                     formatted = value
                 else:
                     formatted = self._quote(value)
@@ -117,11 +127,7 @@ class DcmEntry(ArrayTools):
         return lines
 
     def _format_block(self, header: str, data: list[str]) -> str:
-        variants = []
-        for name, value in self.variants.items():
-            formatted = self._quote(value) if isinstance(value, str) else str(value)
-            variants.append(f"  VAR           {name}={formatted}")
-        return "\n".join([header, *self._format_metadata(), *data, *variants, *self.extra_lines, "END"])
+        return "\n".join([header, *self._format_metadata(), *data, *self.extra_lines, "END"])
 
     def __lt__(self, other: DcmEntry) -> bool:
         if not isinstance(other, DcmEntry):

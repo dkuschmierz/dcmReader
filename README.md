@@ -78,10 +78,45 @@ For large inputs, `dcm.iter_entries(path, include=["Torque*", "Fuel*"])` yields 
 `dcm.load(path, include="Torque*")` retains only selected entries plus functions and document metadata.
 Both inspect input sequentially. Writing a filtered document exports only that selection.
 
+## ETAS DCM 2.0
+
+Use `strict="spec"` to check the grammar in ETAS *DCM File Formats*, QS010002 R03 EN,
+section 3.2. The CLI equivalent is `dcmreader validate calibration.dcm --spec`.
+
+```python
+import dcmReader as dcm
+
+doc = dcm.load("calibration.dcm", strict="spec")
+doc.module_headers["Project"] = ["Engine calibration", "Release 2"]
+doc.variant_criteria["Market"] = ["EU", "US"]
+doc.variant_criteria["Fuel"] = [1, 2]
+doc["IdleSpeed"].variants.update(Market="EU", Fuel=1)
+doc.validate(spec=True, raise_on_error=True)
+doc.write("edited.dcm", mode="canonical")
+```
+
+Each module header stores its first text and continuation lines as a list of strings.
+Each criterion stores its allowed values. A single `VAR` line can assign several criteria.
+Quoted numeric values stay strings. Both writing modes support these fields, as do
+document comparison and merge.
+
+The specification profile checks the field order, required `LANGNAME` and unit lines
+(empty quoted strings are valid), function declarations, identifier syntax, variant membership,
+and one physical line per list or matrix row. Group curves and maps require `*SSTX`
+and, for maps, `*SSTY`. The named distributions must exist with matching dimensions.
+For ASCET references such as `Axis\Module`, lookup uses the local name `Axis`.
+With `include=`, this profile validates the whole source before filtering. Keep referenced
+distributions in the selection when exporting a self-contained file.
+
+Use `strict=True` for compatibility with existing files that use extensions such as
+`TEXTSTRING`, wrapped lists, omitted metadata, or standalone variant assignments.
+The repository's `tests/Sample.dcm` demonstrates this compatibility profile.
+Writing preserves extensions and does not automatically repair invalid input.
+
 ## Validation and fidelity
 
 - Permissive reading retains inconsistent dimensions and ragged rows for inspection. Ragged matrices use an object array of row arrays. Call `doc.validate()` for issues with source, line and message.
-- `strict=True` rejects unsupported versions, missing references, duplicate names, repeated metadata fields, unknown fields and inconsistent dimensions. Syntax errors such as a missing END fail in either mode. Catch `dcm.DcmError` for DCM exceptions.
+- `strict=True` rejects unsupported versions, missing function references, duplicate names, repeated metadata fields, unknown fields and inconsistent dimensions. Syntax errors such as a missing END fail in either mode. Catch `dcm.DcmError` for DCM exceptions.
 - Integer tokens and integral scientific notation retain integer precision. Fractional values use binary floating point. Non-finite numeric payloads are rejected.
 - The default `mode="preserve"` retains original text for unchanged blocks, including comments, unknown lines and ordering. Edited blocks are regenerated. Formatting and placement of extra fields within them may change. New entries are appended. Use the same encoding when writing.
 - `mode="canonical"` normalizes blocks and sorts entries by function, description and name. Top-level comments and unsupported lines may move. Use preservation mode for vendor extensions. Review diagnostics before overwriting an original file.

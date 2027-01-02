@@ -88,6 +88,18 @@ def compare(old, new, rtol=0, atol=0):
     if min(rtol, atol) < 0:
         raise ValueError("Negative tolerance")
     result = Difference()
+    for prefix, field_name in (("KRITERIUM ", "variant_criteria"), ("MODULKOPF ", "module_headers")):
+        left, right = getattr(old, field_name), getattr(new, field_name)
+        for name in sorted(left.keys() | right.keys()):
+            key = prefix + name
+            if name not in left:
+                result.added[key] = right[name]
+            elif name not in right:
+                result.removed[key] = left[name]
+            elif left[name] != right[name]:
+                result.modified[key] = {field_name}
+            else:
+                result.unchanged[key] = left[name]
     for prefix, left, right in (("", old, new), ("FKT ", old.functions, new.functions)):
         for name in sorted(set(left.keys()) | set(right.keys())):
             key = prefix + name

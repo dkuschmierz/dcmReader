@@ -38,6 +38,8 @@ class DcmReader(DcmParser):
         if not self.document.layout:
             self.document = parsed
         else:
+            self.document.variant_criteria.update(parsed.variant_criteria)
+            self.document.module_headers.update(parsed.module_headers)
             for e in parsed:
                 self.document.add(e)
             for f in parsed.functions:
@@ -46,7 +48,10 @@ class DcmReader(DcmParser):
     def _sync(self):
         entries = [e for group in self._entries.values() for e in group]
         if set(entries) != set(self.document) or list(self.document.functions) != self._functions_list:
+            previous = self.document
             self.document = DcmDocument(entries + self._functions_list)
+            self.document.variant_criteria = previous.variant_criteria
+            self.document.module_headers = previous.module_headers
         return self.document
 
     def write(self, file, file_encoding="utf-8", sort_entries=True, *, mode=None):

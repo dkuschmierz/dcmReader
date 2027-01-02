@@ -84,6 +84,8 @@ class DcmDocument(Entries):
         self.functions = Entries()
         self.version = "2.0"
         self.source = "<memory>"
+        self.variant_criteria = {}
+        self.module_headers = {}
         self.layout = []
         self.issues = []
         self.original = {}
@@ -94,6 +96,16 @@ class DcmDocument(Entries):
             return self.functions.add(entry)
         self._groups.clear()
         return super().add(entry)
+
+    def retain(self, predicate):
+        """Keep selected entries and their source layout after full-file validation."""
+        removed = {entry for entry in self if not predicate(entry)}
+        self.layout = [(record, raw) for record, raw in self.layout if record not in removed]
+        for entry in removed:
+            self.original.pop(entry, None)
+        entries = [e for e in self if e not in removed]
+        self._groups.clear()
+        super().__init__(entries)
 
     def _group(self, kind):
         if kind not in self._groups:
@@ -128,6 +140,8 @@ class DcmDocument(Entries):
     def __eq__(self, other):
         if not isinstance(other, DcmDocument):
             return NotImplemented
+        if self.variant_criteria != other.variant_criteria or self.module_headers != other.module_headers:
+            return False
         if self.version != other.version:
             return False
         if any(len(group) != len(group.keys()) for group in (self, other, self.functions, other.functions)):
@@ -145,6 +159,13 @@ class DcmDocument(Entries):
         if conflict not in ("raise", "replace", "keep"):
             raise ValueError("Invalid conflict policy")
         result = deepcopy(self)
+        for field in ("variant_criteria", "module_headers"):
+            target = getattr(result, field)
+            for name, value in getattr(other, field).items():
+                if name in target and target[name] != value and conflict == "raise":
+                    raise DcmDuplicateNameError(name)
+                if name not in target or conflict == "replace":
+                    target[name] = deepcopy(value)
         for target, source in ((result, other), (result.functions, other.functions)):
             for name in source.keys():
                 entry = source[name]

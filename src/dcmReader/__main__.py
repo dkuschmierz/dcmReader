@@ -54,7 +54,9 @@ def main(argv=None):
         sub.add_argument("file", type=Path)
         sub.add_argument("--json", action="store_true")
         sub.add_argument("--encoding", default="utf-8")
-        sub.add_argument("--strict", action="store_true")
+        checks = sub.add_mutually_exclusive_group()
+        checks.add_argument("--strict", action="store_true")
+        checks.add_argument("--spec", dest="strict", action="store_const", const="spec")
         if cmd == "list":
             sub.add_argument("--type", choices=groups)
         if cmd == "show":

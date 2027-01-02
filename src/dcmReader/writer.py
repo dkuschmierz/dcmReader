@@ -4,6 +4,7 @@ from io import StringIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from .coding import metadata
 from .document import DcmDocument
 from .exceptions import DcmSerializationError
 from .parser import _COMMENTS
@@ -13,7 +14,7 @@ def functions(entries, comments=""):
     return "FUNKTIONEN\n" + comments + "".join(f"  {e}\n" for e in entries) + "END\n"
 
 
-def _edited_functions(record, group, raw):
+def _edited_functions(record, group, raw, added):
     # Replay the original block so comments and blank lines keep their positions.
     entries = iter(record)
     retained = set(group)
@@ -23,6 +24,8 @@ def _edited_functions(record, group, raw):
             if entry in retained:
                 yield f"  {entry}\n"
         else:
+            if line.strip() == "END":
+                yield from (f"  {entry}\n" for entry in added)
             yield line
 
 
@@ -38,20 +41,32 @@ class DcmWriter:
     def chunks(self, doc, mode):
         if mode not in ("canonical", "preserve"):
             raise ValueError(f"Unknown mode {mode}")
+        headers = metadata(doc)
         if mode == "preserve" and doc.layout:
+            added = [value for key, value in headers.items() if key not in doc.original]
             entries = set(doc)
-            remaining = set(doc.functions)
+            existing = {f for record, _ in doc.layout if isinstance(record, tuple) for f in record}
+            added_functions = [f for f in doc.functions if f not in existing]
+            if not any(isinstance(record, tuple) for record, _ in doc.layout) and added_functions:
+                added.insert(0, functions(added_functions))
+                added_functions = []
+            remaining = set(doc.functions) & existing
             last = ""
             for record, raw in doc.layout:
                 if record is None:
                     last = raw
                 else:
-                    if isinstance(record, tuple):
+                    if isinstance(record, str) and record != "version":
+                        if record not in headers:
+                            continue
+                        current = headers[record]
+                    elif isinstance(record, tuple):
                         group = tuple(f for f in record if f in remaining)
                         remaining.difference_update(group)
-                        current = functions(group)
+                        current = functions((*group, *added_functions))
                         if current != doc.original.get(record):
-                            current = "".join(_edited_functions(record, group, raw))
+                            current = "".join(_edited_functions(record, group, raw, added_functions))
+                        added_functions = []
                     elif record == "version":
                         current = render(record, doc.version)
                     elif record in entries:
@@ -61,10 +76,12 @@ class DcmWriter:
                         continue
                     last = raw if current == doc.original.get(record) else current
                 yield last
-            if (entries or remaining) and not last.endswith("\n"):
+                if record == "version" and added:
+                    if not last.endswith("\n"):
+                        yield "\n"
+                    yield from added
+            if entries and not last.endswith("\n"):
                 yield "\n"
-            if remaining:
-                yield functions(f for f in doc.functions if f in remaining)
             for entry in doc:
                 if entry in entries:
                     yield f"{entry}\n"
@@ -84,7 +101,9 @@ class DcmWriter:
             for line in raw.splitlines()
             if line.lstrip().startswith(_COMMENTS)
         )
-        yield functions(sorted(doc.functions) if mode == "canonical" else doc.functions, comments)
+        if len(doc.functions) or comments:
+            yield functions(sorted(doc.functions) if mode == "canonical" else doc.functions, comments)
+        yield from headers.values()
         if not before:
             after = False
             for record, raw in doc.layout:
